@@ -59,15 +59,16 @@ def _fake_ioreg_tree(pid, location_id, *, product='ILCE-7RM5', with_media=True):
 
 
 def _make_journal(run_id, plan, source_sha, target_sha):
+    total = len(plan['rows'])
     lines = [f'A7R5_TRUST {run_id} FORCE_PREIMAGE_CAPTURED completed=0 offset=-1 code=0']
     for index, row in enumerate(plan['rows']):
         lines.append(f'A7R5_TRUST {run_id} WRITE_BEGIN completed={index} offset={row["offset"]} code=0')
         lines.append(f'A7R5_TRUST {run_id} WRITE_RETURNED completed={index + 1} offset={row["offset"]} code=0')
         if index == len(plan['rows']) - 1 or row['phase'] != plan['rows'][index + 1]['phase']:
             lines.append(f'A7R5_TRUST {run_id} PHASE_SYNC_RETURNED completed={index + 1} offset={row["offset"]} code=0')
-    lines.append(f'A7R5_TRUST {run_id} FULL_LOGICAL_READBACK_MATCH completed=258 offset=-1 code=0')
-    lines.append(f'A7R5_TRUST {run_id} REOPENED_FULL_CAPTURE_MATCH completed=258 offset=-1 code=0')
-    lines.append(f'A7R5_TRUST {run_id} COMPLETED completed=258 offset=-1 code=0')
+    lines.append(f'A7R5_TRUST {run_id} FULL_LOGICAL_READBACK_MATCH completed={total} offset=-1 code=0')
+    lines.append(f'A7R5_TRUST {run_id} REOPENED_FULL_CAPTURE_MATCH completed={total} offset=-1 code=0')
+    lines.append(f'A7R5_TRUST {run_id} COMPLETED completed={total} offset=-1 code=0')
     return ('\n'.join(lines) + '\n').encode('ascii')
 
 
@@ -220,10 +221,13 @@ class HashStubDriver(_ChannelStub):
         if self.fail_mode == 'changed_preimage':
             # 机内分区在转存后被改动：机内前像摘要与计划前像不一致。
             src_sha = '0' * 64
+        patch_count = len(self.materials['plan']['rows'])
+        logical_bytes = patch_count * 512
+        output_chunks = '7' if self.fail_mode == 'bad_chunks' else '9'
         output_text = (
             self.cfg['expected_output_begin']
             + f'A7R5_TRUST_FORCE_COMPLETE {tgt_sha} source_sha256={src_sha} '
-            + 'sectors=258 bytes=132096 reopened=1 chunks=9 chunk_bytes=16384 readback=planned-sectors-v2\n'
+            + f'sectors={patch_count} bytes={logical_bytes} reopened=1 chunks={output_chunks} chunk_bytes=16384 readback=planned-sectors-v2\n'
             + self.cfg['expected_output_end']
         ).encode('ascii')
         self.files[self.control_prefix + '.output'] = output_text
@@ -235,7 +239,8 @@ class HashStubDriver(_ChannelStub):
         after_all = bytearray(self.materials['after_bytes'])
         if self.fail_mode == 'corrupt_sector':
             after_all[0] ^= 0xFF
-        for i in range(9):
+        readback_chunks = (logical_bytes + 16383) // 16384
+        for i in range(readback_chunks):
             chunk = bytes(after_all[i * 16384 : (i + 1) * 16384])
             self.files[self.cfg['readback_path'] + f'.sectors-{i}'] = chunk
 
@@ -551,15 +556,16 @@ class TestTrustUpdate(unittest.TestCase):
                 any(path.startswith('/tmp/jiritsu/') for path in KitCaptureOperation(pkg_kit).reads)
             )
 
-    def _run_operation_sim(self, engine, preload_index, *, fail_mode=None):
+    def _run_operation_sim(self, engine, preload_index, *, fail_mode=None, materials=None):
+        materials = materials or self.materials
         run_id = 'abcdef0123456789abcdef0123456789'
         baseline = {'location_id': 0x03210000, 'bus': 3, 'ports': [2, 1], 'pid': 0x0e0a, 'model': 'ILCE-7RM5', 'media': [], 'drivers': ['IOUSBMassStorageDriver']}
-        preload_bytes = bytes.fromhex(self.materials['profile']['preload_baselines'][preload_index][1])
+        preload_bytes = bytes.fromhex(materials['profile']['preload_baselines'][preload_index][1])
 
         with tempfile.TemporaryDirectory(prefix='a7r5-test-op-') as tmp:
             tmp_path = Path(tmp)
             pkg = tmp_path / 'package'
-            cfg = builder.build_package(pkg, engine, run_id, baseline, self.materials)
+            cfg = builder.build_package(pkg, engine, run_id, baseline, materials)
             # 在测试中替换 version_sha256 与 loader_sha256 为确定性测试桩摘要
             fake_ver = b'A7R5_TEST_VER_400\n'
             fake_ldr = b'A7R5_TEST_LOADER'
@@ -575,7 +581,7 @@ class TestTrustUpdate(unittest.TestCase):
             op.interface_checked(FakeDevice(0x0e0a, 3, [2, 1]), FakeInterface([129, 2], interface_class=8, subclass=6, protocol=80))
             op.interface_checked(FakeDevice(0x0336, 3, [2, 1]), FakeInterface([129, 2, 131, 4], interface_class=255, subclass=0, protocol=0))
 
-            driver = HashStubDriver(engine, run_id, cfg, self.materials, preload_bytes, fail_mode=fail_mode)
+            driver = HashStubDriver(engine, run_id, cfg, materials, preload_bytes, fail_mode=fail_mode)
             driver.files['/version.txt'] = fake_ver
             driver.files['/usr/lib/libJiritsu.so'] = fake_ldr
 
@@ -1061,6 +1067,120 @@ class TestTrustUpdate(unittest.TestCase):
 
         self.assertEqual(captured['path'], '/usr/bin/sudo')
         self.assertEqual(captured['argv'][1], update_trust.os.path.abspath(update_trust.sys.executable))
+
+    def test_skip_key_sector_count_compatible_with_native_chunks_9(self):
+        """233 扇区（8 个回读分块）与 native_gate.c 固定输出的 chunks=9 标记必须兼容闭环。"""
+        materials_233 = _synthetic_materials(233)
+        for engine in ('libjit', 'kit'):
+            with self.subTest(engine=engine):
+                op, report, _driver = self._run_operation_sim(engine, 0, materials=materials_233)
+                self.assertEqual(op.patch_count, 233)
+                self.assertEqual(op.readback_chunks, 8)
+                self.assertTrue(op.safe_to_stop)
+                self.assertTrue(report['planned_sector_readback_verified'])
+                self.assertEqual(report['patch_sectors'], 233)
+
+        with self.assertRaisesRegex(ValueError, '格式不符'):
+            self._run_operation_sim('kit', 0, fail_mode='bad_chunks', materials=materials_233)
+
+    def test_write_stage_failure_emits_recovery_hint(self):
+        """第 2 步写入滞留 0336 时，必须写入并输出 --restore-only 恢复提示。"""
+        def fail_write_session(output, operation, timeout_seconds=120):
+            if isinstance(operation, (LibjitCaptureOperation, KitCaptureOperation)):
+                return self._auto_session()(output, operation, timeout_seconds=timeout_seconds)
+            Path(output).mkdir(parents=True, exist_ok=True)
+            return {
+                'failure': 'RuntimeError: mock write failure',
+                'recovery_required': True,
+                'protocol_gate_passed': False,
+                'native_write_complete': False,
+                'planned_sector_readback_verified': False,
+                'preload_unchanged': True,
+                'trigger_attempts': 1,
+                'fixed_writes_attempted': 2,
+                'service_stop_attempts': 0,
+                'service_stop_result': 'not_attempted',
+            }
+
+        with tempfile.TemporaryDirectory(prefix='a7r5-write-hint-') as tmp:
+            res = update_trust.run_update(
+                'kit',
+                host_mod=self._fake_host_mod(),
+                builder_mod=self._fake_builder(),
+                session_fn=fail_write_session,
+                capture_mod=capture_flow,
+                out_dir=Path(tmp) / 'run',
+            )
+            self.assertFalse(res['succeeded'])
+            self.assertTrue(res['session_report']['recovery_required'])
+            self.assertIn('--restore-only', res['recovery_hint'])
+            self.assertIn('写入', res['recovery_hint'])
+
+    def test_capture_restore_timeout_still_preserves_persisted_receipt(self):
+        """转存落盘后若恢复普通 MSC 观察超时，result.json 仍须保留已落盘镜像与回执。"""
+        class TimeoutRestoreHost:
+            def __init__(self, base_host):
+                self._base = base_host
+
+            def ensure_ordinary_mode(self, out_dir=None, log_fn=None):
+                return self._base.ensure_ordinary_mode(out_dir=out_dir, log_fn=log_fn)
+
+            def snapshot(self, out_dir=None, label=None, timeout=5, location=None):
+                return self._base.snapshot(out_dir=out_dir, label=label, timeout=timeout, location=location)
+
+            def observe_ordinary(self, location_id, take=None, baseline=None, seconds=45, interval=2):
+                return {'recovered': False, 'observations': [], 'reason': 'mock timeout'}
+
+        with tempfile.TemporaryDirectory(prefix='a7r5-restore-timeout-') as tmp:
+            out_cap = Path(tmp) / 'cap-only'
+            code = update_trust.run_capture_only(
+                'kit',
+                capture_mod=capture_flow,
+                host_mod=TimeoutRestoreHost(self._fake_host_mod()),
+                builder_mod=self._fake_builder(),
+                session_fn=self._auto_session(),
+                out_dir=out_cap,
+            )
+            self.assertEqual(code, 3)
+            res_cap = json.loads((out_cap / 'result.json').read_text())
+            self.assertFalse(res_cap['succeeded'])
+            self.assertEqual(res_cap['capture_receipt']['sha256'], hashlib.sha256(CAPTURE_IMAGE).hexdigest())
+            self.assertTrue(Path(res_cap['captured_image']).is_file())
+            self.assertTrue(res_cap['capture_report']['capture_cleanup_verified'])
+
+            out_upd = Path(tmp) / 'upd'
+            res_upd = update_trust.run_update(
+                'kit',
+                host_mod=TimeoutRestoreHost(self._fake_host_mod()),
+                builder_mod=self._fake_builder(),
+                session_fn=self._auto_session(),
+                capture_mod=capture_flow,
+                out_dir=out_upd,
+            )
+            self.assertFalse(res_upd['succeeded'])
+            self.assertEqual(res_upd['capture_receipt']['sha256'], hashlib.sha256(CAPTURE_IMAGE).hexdigest())
+            self.assertFalse(res_upd.get('capture_usb_restored', False))
+
+    def test_create_run_dir_chowns_newly_created_local_root_under_sudo(self):
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory(prefix='a7r5-local-chown-') as tmp:
+            project_root = Path(tmp)
+            chown_calls = []
+            with (
+                mock.patch.object(update_trust, 'PROJECT', project_root),
+                mock.patch.object(update_trust.os, 'geteuid', return_value=0),
+                mock.patch.dict(update_trust.os.environ, {'SUDO_UID': '501', 'SUDO_GID': '20'}),
+                mock.patch.object(update_trust.os, 'chown', side_effect=lambda p, u, g, **kw: chown_calls.append((Path(p), u, g))),
+            ):
+                first = update_trust._create_run_dir('0123456789abcdef0123456789abcdef')
+                self.assertEqual(chown_calls, [(project_root / '.local', 501, 20)])
+                self.assertTrue(first.is_dir())
+
+                chown_calls.clear()
+                second = update_trust._create_run_dir('fedcba9876543210fedcba9876543210')
+                self.assertEqual(chown_calls, [])
+                self.assertTrue(second.is_dir())
 
 
 if __name__ == '__main__':

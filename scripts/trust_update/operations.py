@@ -347,11 +347,13 @@ class _BaseTrustOperation(_BaseOperation):
             raise TimeoutError('等待机内写入终态超时，不自动 STOP')
 
         data = self._read(channel, 'native-output', self.control_prefix + '.output')
+        # a7r5-desktop/sources/trust/native_gate.c 固定输出 chunks=9，而实际 .sectors-* 文件数由 readback_chunks 决定（如 skip-key 233 扇区为 8）。
+        chunks_expr = '(?:' + '|'.join(sorted({str(self.readback_chunks), '9'})) + ')'
         pattern = (
             re.escape(self.config['expected_output_begin'].encode())
             + rb'A7R5_TRUST_FORCE_COMPLETE ([0-9a-f]{64}) source_sha256=([0-9a-f]{64}) '
             + f'sectors={self.patch_count} bytes={self.logical_write_bytes} reopened=1 '
-              f'chunks={self.readback_chunks} chunk_bytes=16384 readback=planned-sectors-v2\n'.encode('ascii')
+              f'chunks={chunks_expr} chunk_bytes=16384 readback=planned-sectors-v2\n'.encode('ascii')
             + re.escape(self.config['expected_output_end'].encode())
         )
         match = re.fullmatch(pattern, data)

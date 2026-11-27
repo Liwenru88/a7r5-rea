@@ -74,7 +74,11 @@ def _chown_tree(root):
 
 def _create_run_dir(run_id):
     base = PROJECT / '.local'
+    created_base = not base.exists()
     base.mkdir(exist_ok=True)
+    if created_base and os.geteuid() == 0:
+        uid, gid = _target_owner()
+        os.chown(base, uid, gid, follow_symlinks=False)
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     out_dir = base / f'trust-update-{stamp}-{run_id[:8]}'
     out_dir.mkdir(mode=0o700, parents=True, exist_ok=False)
@@ -82,13 +86,17 @@ def _create_run_dir(run_id):
 
 
 def _apply_failure_hint(result, exc):
-    """转存门控失败时保留机内报告；若相机按设计停留在 0336，给出恢复指引。"""
+    """转存或写入门控失败时保留机内报告；若任一阶段按设计停留在 0336，给出恢复指引。"""
     capture_report = getattr(exc, 'report', None) or result.get('capture_report')
     if capture_report:
         result['capture_report'] = capture_report
-    if isinstance(capture_report, dict) and capture_report.get('recovery_required'):
+    session_report = result.get('session_report')
+    session_needs_recovery = isinstance(session_report, dict) and session_report.get('recovery_required')
+    capture_needs_recovery = isinstance(capture_report, dict) and capture_report.get('recovery_required')
+    if session_needs_recovery or capture_needs_recovery:
+        stage_label = '写入' if session_needs_recovery else '转存'
         hint = (
-            '相机仍停留在 0336 服务模式（转存失败已按设计保留现场、未自动 STOP）：'
+            f'相机仍停留在 0336 服务模式（{stage_label}失败已按设计保留现场、未自动 STOP）：'
             '请执行 update_trust.py --restore-only 或重新插拔相机后重试'
         )
         result['recovery_hint'] = hint
@@ -152,6 +160,7 @@ def _run_capture_stage(
     builder_mod,
     session_fn,
     fixture_target=None,
+    on_persisted=None,
 ):
     """第 1 步：自动转存 cnflasha1 并落盘本机镜像，随后确认相机回到普通 MSC。"""
     verify_toolchain = getattr(builder_mod, 'verify_toolchain', None)
@@ -181,9 +190,7 @@ def _run_capture_stage(
         partition_bytes=captured['partition_bytes'],
     )
     progress(f'cnflasha1 已转存并复核：{image_path} sha256={receipt["sha256"]}')
-    progress('正在确认相机稳定恢复普通 MSC 模式...')
-    restore_proof = _observe_restore(host_mod, baseline, out_dir / 'capture-recovery', '转存后')
-    return {
+    stage_info = {
         'baseline': baseline,
         'pre_recovery': pre_recovery,
         'run_id': captured['run_id'],
@@ -191,8 +198,12 @@ def _run_capture_stage(
         'report': captured['report'],
         'image': image_path,
         'receipt': receipt,
-        'restore': restore_proof,
     }
+    if on_persisted is not None:
+        on_persisted(stage_info)
+    progress('正在确认相机稳定恢复普通 MSC 模式...')
+    stage_info['restore'] = _observe_restore(host_mod, baseline, out_dir / 'capture-recovery', '转存后')
+    return stage_info
 
 
 def run_capture_only(
@@ -219,6 +230,15 @@ def run_capture_only(
         'ordinary_usb_restored': False,
     }
     try:
+        def _record_capture(info):
+            result.update(
+                capture_run_id=info['run_id'],
+                capture_session=info['session'],
+                captured_image=str(info['image']),
+                capture_receipt=info['receipt'],
+                capture_report=info['report'],
+            )
+
         stage = _run_capture_stage(
             engine,
             out_dir,
@@ -228,17 +248,13 @@ def run_capture_only(
             builder_mod=builder_mod,
             session_fn=session_fn,
             fixture_target=fixture_target,
+            on_persisted=_record_capture,
         )
         try:
             inspection = builder_mod.inspect_trust_image(stage['image'])
         except (ValueError, KeyError, OSError) as exc:
             inspection = {'status': 'unparsable', 'error': f'{type(exc).__name__}: {exc}'}
         result.update(
-            capture_run_id=stage['run_id'],
-            capture_session=stage['session'],
-            captured_image=str(stage['image']),
-            capture_receipt=stage['receipt'],
-            capture_report=stage['report'],
             inspection=inspection,
             ordinary_usb_restored=True,
             succeeded=True,
@@ -292,6 +308,14 @@ def run_update(
         progress(f'开始执行信任环境更新 (引擎={engine}, 会话={run_id[:8]})')
         image_path = Path(preimage_path) if preimage_path is not None else None
         if auto_capture:
+            def _record_capture(info):
+                result.update(
+                    capture_run_id=info['run_id'],
+                    capture_session=info['session'],
+                    capture_receipt=info['receipt'],
+                    capture_report=info['report'],
+                )
+
             stage = _run_capture_stage(
                 engine,
                 out_dir,
@@ -301,12 +325,9 @@ def run_update(
                 builder_mod=builder_mod,
                 session_fn=session_fn,
                 fixture_target=fixture_target,
+                on_persisted=_record_capture,
             )
             image_path = stage['image']
-            result['capture_run_id'] = stage['run_id']
-            result['capture_session'] = stage['session']
-            result['capture_receipt'] = stage['receipt']
-            result['capture_report'] = stage['report']
             result['capture_usb_restored'] = True
         elif image_path is not None:
             result['preimage'] = str(image_path)
