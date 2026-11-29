@@ -1,10 +1,11 @@
 #!/bin/zsh
 # 一键：自动转存机内 cnflasha1 镜像 → 现场计算写入计划 → 更新信任环境 → 恢复普通 MSC。
 # 用法：
-#   ./一键更新信任环境.command                     # 默认 libjit，全自动
-#   ./一键更新信任环境.command kit                 # kit 引擎（零写入 /tmp/jiritsu/）
+#   ./一键更新信任环境.command                     # 默认 kit（零写入 /tmp/jiritsu/），全自动
+#   ./一键更新信任环境.command libjit              # 切换为 libjit 引擎
 #   ./一键更新信任环境.command --capture-only      # 只转存镜像到 .local/，不写入
 #   ./一键更新信任环境.command --preimage 镜像路径  # 跳过转存，离线复用已有镜像
+#   ./一键更新信任环境.command --resume 运行目录    # 从未完成转存现场断点接续
 #   ./一键更新信任环境.command --check-only --firmware-version 4.00   # 只读预检
 set -eu
 SCRIPT_DIR="${0:A:h}"
@@ -15,7 +16,7 @@ if [[ "${1:-}" == --check-only ]]; then
   exec /bin/sh "$PROJECT_ROOT/scripts/usb_preflight.sh" msc "$@"
 fi
 
-ENGINE=libjit
+ENGINE=kit
 case "${1:-}" in
   libjit|kit)
     ENGINE="$1"

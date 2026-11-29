@@ -14,7 +14,14 @@ from pathlib import Path
 import uuid
 
 import builder
-from operations import KitCaptureOperation, LibjitCaptureOperation
+from operations import (
+    CAPTURE_FORMATS,
+    ExistingCaptureOperation,
+    KitCaptureOperation,
+    LibjitCaptureOperation,
+    PARTITION_BYTES,
+    ResumableCaptureGoneError,
+)
 import usb_session
 
 CAPTURE_OPERATIONS = {'libjit': LibjitCaptureOperation, 'kit': KitCaptureOperation}
@@ -40,11 +47,19 @@ def stop_result_ok(report):
     )
 
 
-def verify_report(report, *, engine):
+def verify_report(report, *, engine, resumed=False):
     """转存会话安全门控：任何一项不满足都不得进入信任写入。"""
     failures = []
-    if report.get('failure'):
-        failures.append(f'转存会话失败：{report["failure"]}')
+    raw_failure = report.get('failure')
+    if raw_failure:
+        # 已有明确底层异常（如 USBTimeoutError）时只汇报真实异常与明确失败状态，避免未执行到的检查产生连带误报。
+        failures.append(f'转存会话失败：{raw_failure}')
+        if report.get('preload_unchanged') is False:
+            failures.append('/etc/ld.so.preload 未保持或未准确还原')
+        if report.get('capture_cleanup_state') == 'failed':
+            failures.append(f'机内 RAM 副本清理失败：{report.get("capture_cleanup_error", "未知错误")}')
+        return failures
+
     for key, message in (
         ('protocol_gate_passed', '机内转存协议门控未通过'),
         ('native_capture_complete', '机内转存未完成'),
@@ -60,10 +75,12 @@ def verify_report(report, *, engine):
         failures.append('本机分块下载数量与编译模板不一致')
     if report.get('partition_writes') != 0:
         failures.append('转存会话出现分区写入记录')
-    if report.get('trigger_attempts') != 2:
-        failures.append(f'转存+清理触发次数应为 2，实际为 {report.get("trigger_attempts")!r}')
-    if report.get('fixed_writes_attempted') != 4:
-        failures.append(f'转存+清理固定写入次数应为 4，实际为 {report.get("fixed_writes_attempted")!r}')
+    expected_triggers = 1 if resumed else 2
+    expected_writes = 2 if resumed else 4
+    if report.get('trigger_attempts') != expected_triggers:
+        failures.append(f'转存清理触发次数应为 {expected_triggers}，实际为 {report.get("trigger_attempts")!r}')
+    if report.get('fixed_writes_attempted') != expected_writes:
+        failures.append(f'转存清理固定写入次数应为 {expected_writes}，实际为 {report.get("fixed_writes_attempted")!r}')
     if report.get('service_stop_attempts') != 1 or not stop_result_ok(report):
         failures.append(
             f'STOP 退出服务通道未按预期完成（attempts={report.get("service_stop_attempts")!r}, '
@@ -72,6 +89,146 @@ def verify_report(report, *, engine):
     if engine == 'kit' and report.get('debug_commands_sent') is not True:
         failures.append('kit 转存未发出 DEBUG 触发')
     return failures
+
+
+def _cleanup_materials_ready(package_dir, config):
+    mat_dir = Path(package_dir) / 'materials'
+    if config.get('engine') == 'libjit':
+        return (mat_dir / 'capture-cleanup.so').is_file() and (mat_dir / 'ticket.bin').is_file()
+    if config.get('engine') == 'kit':
+        return all((mat_dir / f'cleanup-{name}.so').is_file() for name, _ in config.get('preload_baselines', ()))
+    return False
+
+
+def _locate_capture_dirs(target_path):
+    """支持传入 trust-update-* 根目录、capture 目录或 capture/session 目录。"""
+    target = Path(target_path)
+    candidates = (
+        (target, target / 'capture/package', target / 'capture/session'),
+        (target.parent, target / 'package', target / 'session'),
+        (target.parent.parent, target.parent / 'package', target),
+    )
+    for run_dir, package_dir, session_dir in candidates:
+        if (package_dir / 'config.json').is_file() and (session_dir / 'summary.json').is_file():
+            return run_dir, package_dir, session_dir
+    raise FileNotFoundError(f'目录中未找到可接续的转存运行包与会话记录：{target_path}')
+
+
+def resolve_resumable_capture(target_path):
+    """校验指定运行目录是否满足只读断点接续条件并返回现场描述。"""
+    run_dir, package_dir, session_dir = _locate_capture_dirs(target_path)
+    if (run_dir / 'cnflasha1.img').exists():
+        raise ValueError(f'该目录已完成转存镜像持久化，无需接续：{run_dir / "cnflasha1.img"}')
+    config = json.loads((package_dir / 'config.json').read_text())
+    summary = json.loads((session_dir / 'summary.json').read_text())
+    fmt = config.get('capture_format')
+    if fmt not in CAPTURE_FORMATS:
+        raise ValueError(f'不支持接续的转存布局：{fmt}')
+    if summary.get('native_capture_complete') is not True or not summary.get('native_capture_sha256'):
+        raise ValueError('原转存会话尚未在机内完成整分区读取，无法接续')
+    if summary.get('capture_cleanup_verified') is True:
+        raise ValueError('原转存会话已清理机内 RAM 副本，无法接续')
+    if not _cleanup_materials_ready(package_dir, config):
+        raise ValueError('原运行包缺少清理载荷文件，无法安全接续并清理机内 RAM 副本')
+
+    chunk_bytes = int(config['capture_chunk_bytes'])
+    chunk_count = int(config['capture_chunk_count'])
+    partition_bytes = int(config['partition_bytes'])
+    expected_cb, expected_cc = CAPTURE_FORMATS[fmt]
+    if chunk_bytes != expected_cb or chunk_count != expected_cc or partition_bytes != PARTITION_BYTES:
+        raise ValueError('原转存配置分块参数与格式不符')
+
+    reusable = 0
+    for index in range(chunk_count):
+        chunk_file = session_dir / f'partition-chunk-{index:03d}.bin'
+        expected = min(chunk_bytes, partition_bytes - index * chunk_bytes)
+        if chunk_file.is_file() and not chunk_file.is_symlink() and chunk_file.stat().st_size == expected:
+            reusable += 1
+
+    return {
+        'run_dir': str(run_dir),
+        'package_dir': str(package_dir),
+        'session_dir': str(session_dir),
+        'run_id': config['run_id'],
+        'engine': config['engine'],
+        'capture_format': fmt,
+        'chunk_bytes': chunk_bytes,
+        'chunk_count': chunk_count,
+        'partition_bytes': partition_bytes,
+        'reusable_chunks': reusable,
+        'total_chunks': chunk_count,
+        'native_capture_sha256': summary['native_capture_sha256'],
+    }
+
+
+def find_resumable_capture(local_dir):
+    """扫描 .local/ 下最近一次尚未完成且可接续的转存现场；遇更晚已成功运行即停止。"""
+    local_dir = Path(local_dir)
+    if not local_dir.is_dir():
+        return None
+    for run_dir in sorted(local_dir.glob('trust-update-*'), key=lambda p: p.name, reverse=True):
+        if not run_dir.is_dir():
+            continue
+        if (run_dir / 'cnflasha1.img').exists():
+            # 已有更晚完成的转存镜像，更早的未完成现场已过期，不再提示接续。
+            return None
+        result_path = run_dir / 'result.json'
+        if result_path.is_file():
+            try:
+                res = json.loads(result_path.read_text())
+                if res.get('succeeded') is True and res.get('action') in ('update_trust', 'capture_cnflasha1'):
+                    return None
+            except (OSError, json.JSONDecodeError, ValueError):
+                pass
+        try:
+            return resolve_resumable_capture(run_dir)
+        except (FileNotFoundError, ValueError, KeyError, json.JSONDecodeError, OSError):
+            continue
+    return None
+
+
+def resume_capture(
+    resumable,
+    baseline,
+    out_dir,
+    *,
+    timeout_seconds=300,
+    session_fn=usb_session.run_session,
+    log_fn=None,
+):
+    """只读接续原会话：复用已落盘分块，补下剩余分块并在整区校验后清理机内 RAM 副本。"""
+    log = log_fn or progress
+    out_dir = Path(out_dir)
+    out_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    operation = ExistingCaptureOperation(
+        resumable['package_dir'],
+        resumable['session_dir'],
+        baseline_host=baseline,
+    )
+    session_dir = out_dir / 'session'
+    log(
+        f'正在接续上次未完成的 cnflasha1 转存 (原会话={resumable["run_id"][:8]}, '
+        f'已复用 {resumable["reusable_chunks"]}/{resumable["total_chunks"]} 块)...'
+    )
+    report = session_fn(session_dir, operation, timeout_seconds=timeout_seconds)
+    failure = report.get('failure') or ''
+    if failure.startswith('ResumableCaptureGoneError:'):
+        exc = ResumableCaptureGoneError(failure)
+        exc.report = report
+        raise exc
+    failures = verify_report(report, engine=resumable['engine'], resumed=True)
+    if failures:
+        raise CaptureGateError('断点接续转存未通过安全门控：' + '；'.join(failures), report)
+    return {
+        'run_id': resumable['run_id'],
+        'package': resumable['package_dir'],
+        'session': str(session_dir),
+        'report': report,
+        'chunk_count': operation.chunk_count,
+        'chunk_bytes': operation.chunk_bytes,
+        'partition_bytes': operation.partition_bytes,
+        'resumed_from': resumable['run_dir'],
+    }
 
 
 def run_capture(

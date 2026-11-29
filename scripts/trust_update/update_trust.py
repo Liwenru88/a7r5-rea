@@ -27,7 +27,7 @@ if str(HERE) not in sys.path:
 import builder
 import capture as capture_flow
 import host_usb
-from operations import KitTrustOperation, LibjitTrustOperation
+from operations import KitTrustOperation, LibjitTrustOperation, ResumableCaptureGoneError
 import usb_session
 
 LOCK_PATH = Path('/private/tmp/local.a7r5.trust_update.lock')
@@ -150,6 +150,30 @@ def run_restore_only():
     return 0 if result['succeeded'] else 3
 
 
+def _pick_resumable_capture(capture_mod, resume_from, allow_prompt_resume, prompt_fn):
+    """按显式 --resume 参数或交互式现场提示确定可接续的未完成转存。"""
+    if resume_from is not None:
+        return capture_mod.resolve_resumable_capture(resume_from), True
+    if not allow_prompt_resume or not hasattr(capture_mod, 'find_resumable_capture'):
+        return None, False
+    candidate = capture_mod.find_resumable_capture(PROJECT / '.local')
+    if candidate is None:
+        return None, False
+    progress(
+        f'检测到未完成的转存现场：{candidate["run_dir"]} '
+        f'(已落盘 {candidate["reusable_chunks"]}/{candidate["total_chunks"]} 块，'
+        f'摘要 {candidate["native_capture_sha256"][:12]}...)'
+    )
+    if prompt_fn is not None or sys.stdin.isatty():
+        ask = prompt_fn or input
+        answer = ask('是否接续补下剩余分块并清理机内 RAM？（直接回车接续，输入 n 改从头转存）[Y/n]: ').strip().lower()
+        if answer in ('', 'y', 'yes'):
+            return candidate, False
+        return None, False
+    progress(f'当前为非交互终端，未自动接续；如需断点接续请加参数：--resume {candidate["run_dir"]}')
+    return None, False
+
+
 def _run_capture_stage(
     engine,
     out_dir,
@@ -161,24 +185,58 @@ def _run_capture_stage(
     session_fn,
     fixture_target=None,
     on_persisted=None,
+    resume_from=None,
+    allow_prompt_resume=False,
+    prompt_fn=None,
 ):
-    """第 1 步：自动转存 cnflasha1 并落盘本机镜像，随后确认相机回到普通 MSC。"""
+    """第 1 步：自动转存（或断点接续）cnflasha1 并落盘本机镜像，随后确认相机回到普通 MSC。"""
+    resumable, explicit_resume = _pick_resumable_capture(
+        capture_mod, resume_from, allow_prompt_resume, prompt_fn
+    )
     verify_toolchain = getattr(builder_mod, 'verify_toolchain', None)
-    if verify_toolchain is not None:
+    if verify_toolchain is not None and resumable is None:
         verify_toolchain()
     progress('第 1 步：自动转存机内 cnflasha1 镜像（只读，不改写任何分区）...')
     (out_dir / 'capture-baseline').mkdir(parents=True, exist_ok=True)
     baseline, pre_recovery = host_mod.ensure_ordinary_mode(out_dir=out_dir / 'capture-baseline', log_fn=progress)
-    captured = capture_mod.run_capture(
-        engine,
-        baseline,
-        out_dir / 'capture',
-        timeout_seconds=timeout_seconds,
-        builder_mod=builder_mod,
-        session_fn=session_fn,
-        fixture_target=fixture_target,
-        log_fn=progress,
-    )
+    if resumable is not None:
+        try:
+            captured = capture_mod.resume_capture(
+                resumable,
+                baseline,
+                out_dir / 'capture',
+                timeout_seconds=timeout_seconds,
+                session_fn=session_fn,
+                log_fn=progress,
+            )
+        except ResumableCaptureGoneError as exc:
+            if explicit_resume:
+                raise
+            progress(f'{exc}；正在等待普通 MSC 稳定后改从头重新转存...')
+            _observe_restore(host_mod, baseline, out_dir / 'resume-gone-recovery', '退出旧现场后')
+            if verify_toolchain is not None:
+                verify_toolchain()
+            captured = capture_mod.run_capture(
+                engine,
+                baseline,
+                out_dir / 'capture',
+                timeout_seconds=timeout_seconds,
+                builder_mod=builder_mod,
+                session_fn=session_fn,
+                fixture_target=fixture_target,
+                log_fn=progress,
+            )
+    else:
+        captured = capture_mod.run_capture(
+            engine,
+            baseline,
+            out_dir / 'capture',
+            timeout_seconds=timeout_seconds,
+            builder_mod=builder_mod,
+            session_fn=session_fn,
+            fixture_target=fixture_target,
+            log_fn=progress,
+        )
     image_path = out_dir / 'cnflasha1.img'
     receipt = capture_mod.persist_image(
         Path(captured['session']),
@@ -199,6 +257,8 @@ def _run_capture_stage(
         'image': image_path,
         'receipt': receipt,
     }
+    if 'resumed_from' in captured:
+        stage_info['resumed_from'] = captured['resumed_from']
     if on_persisted is not None:
         on_persisted(stage_info)
     progress('正在确认相机稳定恢复普通 MSC 模式...')
@@ -216,6 +276,9 @@ def run_capture_only(
     session_fn=usb_session.run_session,
     out_dir=None,
     fixture_target=None,
+    resume_from=None,
+    allow_prompt_resume=False,
+    prompt_fn=None,
 ):
     """只执行自动转存，不写入信任环境；输出本机镜像路径供人工复核或离线复用。"""
     run_id = uuid.uuid4().hex
@@ -238,6 +301,8 @@ def run_capture_only(
                 capture_receipt=info['receipt'],
                 capture_report=info['report'],
             )
+            if 'resumed_from' in info:
+                result['resumed_from'] = info['resumed_from']
 
         stage = _run_capture_stage(
             engine,
@@ -249,6 +314,9 @@ def run_capture_only(
             session_fn=session_fn,
             fixture_target=fixture_target,
             on_persisted=_record_capture,
+            resume_from=resume_from,
+            allow_prompt_resume=allow_prompt_resume,
+            prompt_fn=prompt_fn,
         )
         try:
             inspection = builder_mod.inspect_trust_image(stage['image'])
@@ -287,6 +355,9 @@ def run_update(
     session_fn=usb_session.run_session,
     out_dir=None,
     fixture_target=None,
+    resume_from=None,
+    allow_prompt_resume=False,
+    prompt_fn=None,
 ):
     """默认全自动：转存 cnflasha1 → 现场计算计划 → 写入 → 双重校验 → STOP 恢复普通 MSC。"""
     run_id = uuid.uuid4().hex
@@ -315,6 +386,8 @@ def run_update(
                     capture_receipt=info['receipt'],
                     capture_report=info['report'],
                 )
+                if 'resumed_from' in info:
+                    result['resumed_from'] = info['resumed_from']
 
             stage = _run_capture_stage(
                 engine,
@@ -326,6 +399,9 @@ def run_update(
                 session_fn=session_fn,
                 fixture_target=fixture_target,
                 on_persisted=_record_capture,
+                resume_from=resume_from,
+                allow_prompt_resume=allow_prompt_resume,
+                prompt_fn=prompt_fn,
             )
             image_path = stage['image']
             result['capture_usb_restored'] = True
@@ -430,7 +506,7 @@ def run_update(
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--engine', choices=('libjit', 'kit'), default='libjit', help='选择触发方式：libjit 或 kit')
+    parser.add_argument('--engine', choices=('libjit', 'kit'), default='kit', help='选择触发方式：默认 kit（零写入 /tmp/jiritsu/），或 libjit')
     parser.add_argument(
         '--preimage',
         type=Path,
@@ -441,6 +517,11 @@ def main(argv=None):
         '--no-capture',
         action='store_true',
         help='跳过自动转存，改用 a7r5-desktop/prepared/engine/ 的既有写入材料（离线开发/复核）',
+    )
+    parser.add_argument(
+        '--resume',
+        type=Path,
+        help='从上次未完成的运行目录断点接续转存，补下剩余分块并清理机内 RAM 副本',
     )
     parser.add_argument('--capture-timeout', type=int, default=300, help='自动转存会话超时上限（秒，默认 300）')
     mode = parser.add_mutually_exclusive_group()
@@ -460,6 +541,8 @@ def main(argv=None):
         parser.error('--capture-only 与 --preimage 不能同时使用')
     if args.no_capture and (args.capture_only or args.preimage is not None):
         parser.error('--no-capture 不能与 --capture-only / --preimage 同时使用')
+    if args.resume is not None and (args.check_only or args.restore_only or args.preimage is not None or args.no_capture):
+        parser.error('--resume 仅可与默认自动更新或 --capture-only 配合使用')
 
     if args.check_only:
         return run_check_only()
@@ -474,7 +557,12 @@ def main(argv=None):
 
     if args.capture_only:
         with process_lock():
-            return run_capture_only(args.engine, capture_timeout_seconds=args.capture_timeout)
+            return run_capture_only(
+                args.engine,
+                capture_timeout_seconds=args.capture_timeout,
+                resume_from=args.resume,
+                allow_prompt_resume=(args.resume is None),
+            )
 
     with process_lock():
         result = run_update(
@@ -484,6 +572,8 @@ def main(argv=None):
             preimage_path=args.preimage,
             trust_mode=args.mode,
             auto_capture=False if args.no_capture else None,
+            resume_from=args.resume,
+            allow_prompt_resume=(args.resume is None and not args.no_capture and args.preimage is None),
         )
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result['succeeded'] else 3

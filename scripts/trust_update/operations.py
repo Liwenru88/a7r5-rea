@@ -18,8 +18,17 @@ from usb_session import Channel, FileResultError, HEADER, READ, wire
 
 DEBUG = struct.pack('<HH', 0x1001, 5) + b'\0\0\0'
 PARTITION_BYTES = 25100288
-CAPTURE_PART_BYTES = 16384
-CAPTURE_PART_COUNT = PARTITION_BYTES // CAPTURE_PART_BYTES
+CAPTURE_PART_BYTES = 262144
+CAPTURE_PART_COUNT = (PARTITION_BYTES + CAPTURE_PART_BYTES - 1) // CAPTURE_PART_BYTES
+
+CAPTURE_FORMATS = {
+    'ram-256k-v1': (262144, (PARTITION_BYTES + 262144 - 1) // 262144),
+    'ram-16k-v1': (16384, (PARTITION_BYTES + 16384 - 1) // 16384),
+}
+
+
+class ResumableCaptureGoneError(RuntimeError):
+    """相机已重启清空 RAM，原有未完成转存现场已不在机内，可安全退出并重抓。"""
 
 CAPTURE_FAILURES = {
     40: '无法切换到 root 身份',
@@ -519,22 +528,25 @@ class _BaseCaptureOperation(_BaseOperation):
     packet_limit = 4096
     capture_marker = b''
     cleanup_marker = b''
+    allowed_capture_formats = ('ram-256k-v1',)
 
     def __init__(self, package_dir, channel_factory=Channel, clock=time.monotonic, sleep=time.sleep):
         super().__init__(package_dir, channel_factory, clock, sleep)
         config = self.config
         if config.get('capture_control_layout') != 'ram-v2':
             raise ValueError('转存控制目录布局不符，请重新构建客户端')
-        if config.get('capture_format') != 'ram-16k-v1':
+        fmt = config.get('capture_format')
+        if fmt not in self.allowed_capture_formats or fmt not in CAPTURE_FORMATS:
             raise ValueError('未知转存分块布局')
         if config.get('capture_cleanup_policy') != 'verified-current-ram-v2':
             raise ValueError('转存缺少本次 RAM 副本清理模板，请重新构建客户端')
         self.chunk_bytes = int(config['capture_chunk_bytes'])
         self.chunk_count = int(config['capture_chunk_count'])
         self.partition_bytes = int(config['partition_bytes'])
+        expected_chunk_bytes, expected_chunk_count = CAPTURE_FORMATS[fmt]
         if (
-            self.chunk_bytes != CAPTURE_PART_BYTES
-            or self.chunk_count != CAPTURE_PART_COUNT
+            self.chunk_bytes != expected_chunk_bytes
+            or self.chunk_count != expected_chunk_count
             or self.partition_bytes != PARTITION_BYTES
         ):
             raise ValueError('转存分块布局与编译模板不符')
@@ -570,7 +582,7 @@ class _BaseCaptureOperation(_BaseOperation):
         return re.compile(begin + rb'A7R5_CAPTURE_COMPLETE ([0-9a-f]{64})' + re.escape(summary) + end)
 
     def _fsync_output(self):
-        """逐块文件已各自 fsync；再固化目录项，确保持久化证据先于机内 RAM 副本清理。"""
+        """固化会话目录项；完整持久化与 F_FULLFSYNC 由 persist_image 在清理 RAM 前完成。"""
         fd = os.open(self.output, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             os.fsync(fd)
@@ -578,6 +590,7 @@ class _BaseCaptureOperation(_BaseOperation):
             os.close(fd)
 
     def _write_chunk(self, index, part):
+        # 下载阶段不再逐块 fsync，改为合并持久化阶段统一执行 F_FULLFSYNC 并复核整区摘要。
         chunk_file = self.output / f'partition-chunk-{index:03d}.bin'
         fd = os.open(chunk_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         try:
@@ -587,9 +600,95 @@ class _BaseCaptureOperation(_BaseOperation):
                 if written <= 0:
                     raise OSError(f'转存分块 {index} 写入失败')
                 view = view[written:]
-            os.fsync(fd)
         finally:
             os.close(fd)
+
+    def _download_and_verify_chunks(
+        self,
+        channel,
+        baseline_bytes,
+        terminal,
+        digest,
+        report,
+        *,
+        reuse_dir=None,
+    ):
+        """逐块复用或下载全部转存分块，随后核对整区摘要、preload 与重复终态。"""
+        total = 0
+        reused = 0
+        download_hash = hashlib.sha256()
+        for index, (path, expected) in enumerate(self.parts):
+            part = None
+            if reuse_dir is not None:
+                candidate = Path(reuse_dir) / f'partition-chunk-{index:03d}.bin'
+                if candidate.is_file() and not candidate.is_symlink():
+                    raw = candidate.read_bytes()
+                    if len(raw) == expected:
+                        part = raw
+                        reused += 1
+            if part is None:
+                part = self._read(channel, f'partition-chunk-{index:03d}', path, record=False)
+                if len(part) != expected:
+                    raise ValueError(f'转存分块 {index} 长度不符')
+            self._write_chunk(index, part)
+            total += len(part)
+            download_hash.update(part)
+            report['capture_download_chunks'] = index + 1
+            report['capture_reused_chunks'] = reused
+            report['capture_download_bytes'] = total
+            report['capture_download_sha256'] = download_hash.hexdigest()
+
+        if total != self.partition_bytes or download_hash.hexdigest() != digest:
+            raise ValueError('本机下载镜像长度或摘要与机内整分区摘要不符')
+        if self._read(channel, 'preload-after-dump', '/etc/ld.so.preload') != baseline_bytes:
+            raise ValueError('转存后 /etc/ld.so.preload 发生变化')
+        if self._read(channel, 'state-repeat-dump', self.control_prefix + '.state') != terminal:
+            raise ValueError('转存终态复核不一致')
+        self._fsync_output()
+
+        self.capture_sha256 = digest
+        report.update(
+            protocol_gate_passed=True,
+            preload_unchanged=True,
+            capture_verified=True,
+            capture_sha256=digest,
+            capture_bytes=total,
+            partition_writes=0,
+            expected_preload_hex=baseline_bytes.hex(),
+        )
+
+    def _trigger_libjit_payload(self, channel, ticket_path, ticket, payload, report, *, label):
+        target = '/tmp/jiritsu/libJit.so'
+        self.set_writes({ticket_path: ticket, target: payload})
+        self._put(channel, ticket_path, ticket, report, f'{label}-ticket')
+        if self._read(channel, f'{label}-ticket-readback', ticket_path) != ticket:
+            raise ValueError(f'{label} 票据读回不一致')
+
+        self.trigger_attempts += 1
+        self.may_have_written = True
+        report.update(trigger_attempts=self.trigger_attempts, upload_stage=label)
+        self._put(channel, target, payload, report, f'{label}-payload')
+
+    def _trigger_kit_payload(self, channel, so_path, payload, arm, baseline_bytes, report, *, label):
+        self.set_writes({so_path: payload, '/etc/ld.so.preload': arm})
+        self._put(channel, so_path, payload, report, f'{label}-kit-payload')
+        if self._read(channel, f'{label}-payload-readback', so_path) != payload:
+            raise ValueError(f'{label} kit 载荷读回不一致')
+        if self._read(channel, f'{label}-preload-before-arm', '/etc/ld.so.preload') != baseline_bytes:
+            raise ValueError(f'{label} 挂载前 /etc/ld.so.preload 发生变化')
+
+        report['preload_written'] = True
+        self._put(channel, '/etc/ld.so.preload', arm, report, f'{label}-preload-arm')
+        if self._read(channel, f'{label}-preload-armed', '/etc/ld.so.preload') != arm:
+            raise ValueError(f'{label} /etc/ld.so.preload 挂载读回不一致')
+
+        self.allow_debug = True
+        self.trigger_attempts += 1
+        report.update(trigger_attempts=self.trigger_attempts, debug_commands_sent=True)
+        try:
+            channel.exchange(DEBUG, 4, action='debug', path='/etc/ld.so.preload')
+        finally:
+            self.allow_debug = False
 
     def _wait_terminal(self, channel, prefix, name, report, failures):
         """轮询转存/清理控制状态；失败时保留现场并附机内回执原文。"""
@@ -666,38 +765,7 @@ class _BaseCaptureOperation(_BaseOperation):
             capture_expected_chunks=self.chunk_count,
             capture_download_chunks=0,
         )
-
-        total = 0
-        download_hash = hashlib.sha256()
-        for index, (path, expected) in enumerate(self.parts):
-            part = self._read(channel, f'partition-chunk-{index:03d}', path, record=False)
-            if len(part) != expected:
-                raise ValueError(f'转存分块 {index} 长度不符')
-            self._write_chunk(index, part)
-            total += len(part)
-            download_hash.update(part)
-            report['capture_download_chunks'] = index + 1
-            report['capture_download_bytes'] = total
-            report['capture_download_sha256'] = download_hash.hexdigest()
-
-        if total != self.partition_bytes or download_hash.hexdigest() != digest:
-            raise ValueError('本机下载镜像长度或摘要与机内整分区摘要不符')
-        if self._read(channel, 'preload-after-dump', '/etc/ld.so.preload') != baseline_bytes:
-            raise ValueError('转存后 /etc/ld.so.preload 发生变化')
-        if self._read(channel, 'state-repeat-dump', self.control_prefix + '.state') != terminal:
-            raise ValueError('转存终态复核不一致')
-        self._fsync_output()
-
-        self.capture_sha256 = digest
-        report.update(
-            protocol_gate_passed=True,
-            preload_unchanged=True,
-            capture_verified=True,
-            capture_sha256=digest,
-            capture_bytes=total,
-            partition_writes=0,
-            expected_preload_hex=baseline_bytes.hex(),
-        )
+        self._download_and_verify_chunks(channel, baseline_bytes, terminal, digest, report)
 
     def _cleanup(self, channel, baseline_name, baseline_bytes, log, report):
         digest = self.capture_sha256
@@ -760,8 +828,8 @@ class _BaseCaptureOperation(_BaseOperation):
 class LibjitCaptureOperation(_BaseCaptureOperation):
     """libjit 转存：票据 + /tmp/jiritsu/libJit.so 两次上传（转存载荷、清理载荷）。"""
 
-    capture_marker = b'A7R5_CAPTURE_READONLY_V5_RAM_16K'
-    cleanup_marker = b'A7R5_CAPTURE_CLEANUP_V2_RAM_16K'
+    capture_marker = b'A7R5_CAPTURE_READONLY_V6_RAM_256K'
+    cleanup_marker = b'A7R5_CAPTURE_CLEANUP_V3_RAM_256K'
 
     def __init__(self, package_dir, channel_factory=Channel, clock=time.monotonic, sleep=time.sleep):
         super().__init__(package_dir, channel_factory, clock, sleep)
@@ -782,27 +850,18 @@ class LibjitCaptureOperation(_BaseCaptureOperation):
         return ('/tmp/jiritsu/libJit.so',)
 
     def _upload_trigger(self, channel, baseline_name, baseline_bytes, log, report, *, stage):
-        target = '/tmp/jiritsu/libJit.so'
         if stage == 'capture':
             ticket_path, payload, label = self.ticket_path, self.payload, 'capture'
         else:
             ticket_path, payload, label = self.cleanup_ticket, self.cleanup_payload, 'cleanup'
-        self.set_writes({ticket_path: self.ticket, target: payload})
-        self._put(channel, ticket_path, self.ticket, report, f'{label}-ticket')
-        if self._read(channel, f'{label}-ticket-readback', ticket_path) != self.ticket:
-            raise ValueError(f'{label} 票据读回不一致')
-
-        self.trigger_attempts += 1
-        self.may_have_written = True
-        report.update(trigger_attempts=self.trigger_attempts, upload_stage=label)
-        self._put(channel, target, payload, report, f'{label}-payload')
+        self._trigger_libjit_payload(channel, ticket_path, self.ticket, payload, report, label=label)
 
 
 class KitCaptureOperation(_BaseCaptureOperation):
     """kit 转存：/tmp_wbshd 随机路径 .so + 临时 preload 挂载 + 单次 DEBUG 触发，零写入 /tmp/jiritsu/。"""
 
-    capture_marker = b'A7R5_CAPTURE_KIT_READONLY_V1_RAM_16K'
-    cleanup_marker = b'A7R5_CAPTURE_KIT_CLEANUP_V1_RAM_16K'
+    capture_marker = b'A7R5_CAPTURE_KIT_READONLY_V2_RAM_256K'
+    cleanup_marker = b'A7R5_CAPTURE_KIT_CLEANUP_V2_RAM_256K'
 
     def __init__(self, package_dir, channel_factory=Channel, clock=time.monotonic, sleep=time.sleep):
         super().__init__(package_dir, channel_factory, clock, sleep)
@@ -838,22 +897,159 @@ class KitCaptureOperation(_BaseCaptureOperation):
             so_path, payload, arm, label = self.capture_so_path, self.payloads[baseline_name], self.arm_capture, 'capture'
         else:
             so_path, payload, arm, label = self.cleanup_so_path, self.cleanup_payloads[baseline_name], self.arm_cleanup, 'cleanup'
-        self.set_writes({so_path: payload, '/etc/ld.so.preload': arm})
-        self._put(channel, so_path, payload, report, f'{label}-kit-payload')
-        if self._read(channel, f'{label}-payload-readback', so_path) != payload:
-            raise ValueError(f'{label} kit 载荷读回不一致')
-        if self._read(channel, f'{label}-preload-before-arm', '/etc/ld.so.preload') != baseline_bytes:
-            raise ValueError(f'{label} 挂载前 /etc/ld.so.preload 发生变化')
+        self._trigger_kit_payload(channel, so_path, payload, arm, baseline_bytes, report, label=label)
 
-        report['preload_written'] = True
-        self._put(channel, '/etc/ld.so.preload', arm, report, f'{label}-preload-arm')
-        if self._read(channel, f'{label}-preload-armed', '/etc/ld.so.preload') != arm:
-            raise ValueError(f'{label} /etc/ld.so.preload 挂载读回不一致')
 
-        self.allow_debug = True
-        self.trigger_attempts += 1
-        report.update(trigger_attempts=self.trigger_attempts, debug_commands_sent=True)
+class ExistingCaptureOperation(_BaseCaptureOperation):
+    """只读断点接续：补下未完成分块并在整区复核后触发原包清理载荷。"""
+
+    allowed_capture_formats = tuple(CAPTURE_FORMATS)
+
+    def __init__(
+        self,
+        package_dir,
+        source_session_dir,
+        channel_factory=Channel,
+        clock=time.monotonic,
+        sleep=time.sleep,
+        *,
+        baseline_host=None,
+    ):
+        super().__init__(package_dir, channel_factory, clock, sleep)
+        if baseline_host is not None:
+            bus = int(baseline_host['bus'])
+            ports = [int(p) for p in baseline_host['ports']]
+            self.expected_port = (bus, tuple(ports))
+            self.config = json.loads(json.dumps(self.config))
+            for row in self.config['interfaces'].values():
+                row['bus'] = bus
+                row['ports'] = ports
+        self.source_session_dir = Path(source_session_dir)
+        self.engine = self.config['engine']
+        if self.engine not in ('libjit', 'kit'):
+            raise ValueError(f'不支持的接续引擎类型：{self.engine}')
+        summary_path = self.source_session_dir / 'summary.json'
+        if not summary_path.is_file():
+            raise FileNotFoundError(f'未找到历史转存会话摘要：{summary_path}')
+        self.source_summary = json.loads(summary_path.read_text())
+        if self.source_summary.get('native_capture_complete') is not True or not self.source_summary.get('native_capture_sha256'):
+            raise ValueError('上次转存尚未在机内完成整分区读取，无法只读接续')
+
+        fmt = self.config['capture_format']
+        expected_cleanup_marker = (
+            (b'A7R5_CAPTURE_CLEANUP_V3_RAM_256K' if fmt == 'ram-256k-v1' else b'A7R5_CAPTURE_CLEANUP_V2_RAM_16K')
+            if self.engine == 'libjit'
+            else (b'A7R5_CAPTURE_KIT_CLEANUP_V2_RAM_256K' if fmt == 'ram-256k-v1' else b'A7R5_CAPTURE_KIT_CLEANUP_V1_RAM_16K')
+        )
+        if self.engine == 'libjit':
+            self.cleanup_payload = (self.package / 'materials/capture-cleanup.so').read_bytes()
+            self.ticket = (self.package / 'materials/ticket.bin').read_bytes()
+            self.reads['/tmp/jiritsu/libJit.so'] = 1048576
+            if expected_cleanup_marker not in self.cleanup_payload:
+                raise ValueError('接续用 RAM 清理载荷编译标记不符')
+        else:
+            self.cleanup_so_path = self.config['cleanup_kit_so_path']
+            self.arm_cleanup = (self.cleanup_so_path + '\n').encode('ascii')
+            self.reads[self.cleanup_so_path] = 1048576
+            self.cleanup_payloads = {
+                name: (self.package / f'materials/cleanup-{name}.so').read_bytes()
+                for name, _ in self.config['preload_baselines']
+            }
+            for name, payload in self.cleanup_payloads.items():
+                if expected_cleanup_marker not in payload:
+                    raise ValueError(f'接续用 kit RAM 清理载荷编译标记不符：{name}')
+
+    def _upload_trigger(self, channel, baseline_name, baseline_bytes, log, report, *, stage):
+        if stage != 'cleanup':
+            raise PermissionError('断点接续只允许触发清理载荷，禁止重新触发捕获')
+        if self.engine == 'libjit':
+            self._trigger_libjit_payload(channel, self.cleanup_ticket, self.ticket, self.cleanup_payload, report, label='cleanup')
+        else:
+            self._trigger_kit_payload(
+                channel,
+                self.cleanup_so_path,
+                self.cleanup_payloads[baseline_name],
+                self.arm_cleanup,
+                baseline_bytes,
+                report,
+                label='cleanup',
+            )
+
+    def _read_existing_control(self, channel, report):
         try:
-            channel.exchange(DEBUG, 4, action='debug', path='/etc/ld.so.preload')
-        finally:
-            self.allow_debug = False
+            terminal = self._read(channel, 'resume-capture-state', self.control_prefix + '.state')
+            data = self._read(channel, 'resume-capture-output', self.control_prefix + '.output')
+        except FileResultError as error:
+            if error.result == 0x10000006:
+                self.safe_to_stop = True
+                raise ResumableCaptureGoneError('相机内存盘中已无上次未完成转存现场（可能已断电重启清空）') from error
+            raise
+        match = CAPTURE_STATE_LINE.fullmatch(terminal)
+        if not match or match['run'].decode() != self.run_id or (match['uid'], match['euid']) != (b'0', b'0'):
+            raise ValueError('历史转存控制状态与原会话不符')
+        if match['phase'] != b'DONE' or match['code'] != b'0' or (match['disarmed'], match['children']) != (b'1', b'0'):
+            raise ValueError('机内历史转存未处于可接续的完成终态')
+        size = int(match['bytes'])
+        out_match = self._capture_output_pattern().fullmatch(data)
+        if not out_match or len(data) != size:
+            raise ValueError('机内历史转存输出标记或格式不符')
+        digest = out_match[1].decode()
+        if digest != self.source_summary['native_capture_sha256']:
+            raise ValueError('机内历史转存摘要与上次记录不符，拒绝接续')
+        report['capture_terminal_sha256'] = hashlib.sha256(terminal).hexdigest()
+        return terminal, digest
+
+    def __call__(self, driver, output, log, report):
+        self.output = Path(output)
+        channel = self.channel_factory(driver, self, log)
+        report.update(
+            engine=self.engine,
+            capture_action='cnflasha1_dump',
+            capture_resumed=True,
+            trigger_attempts=0,
+            fixed_writes_attempted=0,
+            debug_commands_sent=False,
+            preload_written=False,
+            protocol_gate_passed=False,
+            partition_writes=0,
+            partition_write_may_have_started=False,
+            capture_verified=False,
+            capture_cleanup_state='not_started',
+            capture_cleanup_verified=False,
+        )
+        # 检查阶段尚未开始下载或改动机内任何状态；若现场已不在可直接退出 0336。
+        self.safe_to_stop = True
+        baseline_name, baseline_bytes = self._verify_base_files(channel)
+        report['preload_baseline'] = baseline_name
+        terminal, digest = self._read_existing_control(channel, report)
+        self.safe_to_stop = False
+
+        report.update(
+            native_capture_complete=True,
+            native_capture_sha256=digest,
+            native_capture_bytes=self.partition_bytes,
+            native_capture_chunks=self.chunk_count,
+            capture_chunk_bytes=self.chunk_bytes,
+            capture_expected_chunks=self.chunk_count,
+            capture_download_chunks=0,
+            capture_reused_chunks=0,
+        )
+        self._download_and_verify_chunks(
+            channel,
+            baseline_bytes,
+            terminal,
+            digest,
+            report,
+            reuse_dir=self.source_session_dir,
+        )
+        try:
+            self._cleanup(channel, baseline_name, baseline_bytes, log, report)
+        except (Exception, KeyboardInterrupt) as error:
+            self.safe_to_stop = True
+            report.update(
+                capture_cleanup_state='failed',
+                capture_cleanup_error=f'{type(error).__name__}: {error}',
+            )
+            raise
+        report.update(capture_cleanup_state='complete', capture_cleanup_verified=True)
+        self.safe_to_stop = True

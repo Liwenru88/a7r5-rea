@@ -48,7 +48,7 @@ LLD = resolve_tool(
 PARTITION_BYTES = 25100288
 PATCH_COUNT = 258
 MAX_PAYLOAD_BYTES = 1048576
-CAPTURE_PART_BYTES = 16384
+CAPTURE_PART_BYTES = 262144
 CAPTURE_PART_COUNT = (PARTITION_BYTES + CAPTURE_PART_BYTES - 1) // CAPTURE_PART_BYTES
 
 
@@ -459,7 +459,7 @@ def compile_capture_so(build_dir, engine, run_id, profile, *, restore_preload=No
     )
     base_src = (TRUST_SOURCES / 'libjit-trust.c') if engine == 'libjit' else (HERE / 'kit-trust.c')
     old_marker = 'A7R5_TRUST_PRODUCTION_V2' if engine == 'libjit' else 'A7R5_TRUST_KIT_FORCE_V1'
-    new_marker = 'A7R5_CAPTURE_READONLY_V5_RAM_16K' if engine == 'libjit' else 'A7R5_CAPTURE_KIT_READONLY_V1_RAM_16K'
+    new_marker = 'A7R5_CAPTURE_READONLY_V6_RAM_256K' if engine == 'libjit' else 'A7R5_CAPTURE_KIT_READONLY_V2_RAM_256K'
     wrapper = (
         base_src.read_text()
         .replace('#include "native_gate.c"', '#include "capture_gate.c"')
@@ -504,7 +504,7 @@ def compile_cleanup_so(build_dir, engine, run_id, profile, *, restore_preload=No
     )
     base_src = (TRUST_SOURCES / 'libjit-trust.c') if engine == 'libjit' else (HERE / 'kit-trust.c')
     old_marker = 'A7R5_TRUST_PRODUCTION_V2' if engine == 'libjit' else 'A7R5_TRUST_KIT_FORCE_V1'
-    new_marker = 'A7R5_CAPTURE_CLEANUP_V2_RAM_16K' if engine == 'libjit' else 'A7R5_CAPTURE_KIT_CLEANUP_V1_RAM_16K'
+    new_marker = 'A7R5_CAPTURE_CLEANUP_V3_RAM_256K' if engine == 'libjit' else 'A7R5_CAPTURE_KIT_CLEANUP_V2_RAM_256K'
     wrapper = (
         base_src.read_text()
         .replace('#include "native_gate.c"', '#include "capture_cleanup.c"')
@@ -541,7 +541,7 @@ def build_capture_package(package_dir, engine, run_id, baseline_host, *, fixture
         'loader_bytes': profile['loader_bytes'],
         'preload_baselines': profile['preload_baselines'],
         'capture_control_layout': 'ram-v2',
-        'capture_format': 'ram-16k-v1',
+        'capture_format': 'ram-256k-v1',
         'capture_cleanup_policy': 'verified-current-ram-v2',
         'capture_control_dir': capture_control_dir(run_id),
         'capture_ram_dir': ram_dir,

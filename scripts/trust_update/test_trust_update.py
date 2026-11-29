@@ -17,6 +17,7 @@ import capture as capture_flow
 import host_usb
 from operations import (
     DEBUG,
+    ExistingCaptureOperation,
     KitCaptureOperation,
     KitTrustOperation,
     LibjitCaptureOperation,
@@ -532,10 +533,11 @@ class TestTrustUpdate(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='a7r5-test-capture-') as tmp:
             pkg_jit = Path(tmp) / 'jit'
             cfg_jit = builder.build_capture_package(pkg_jit, 'libjit', run_id, baseline)
-            self.assertIn(b'A7R5_CAPTURE_READONLY_V5_RAM_16K', (pkg_jit / 'materials/capture.so').read_bytes())
-            self.assertIn(b'A7R5_CAPTURE_CLEANUP_V2_RAM_16K', (pkg_jit / 'materials/capture-cleanup.so').read_bytes())
-            self.assertEqual(cfg_jit['capture_chunk_count'], 1532)
-            self.assertEqual(cfg_jit['capture_chunk_bytes'], 16384)
+            self.assertIn(b'A7R5_CAPTURE_READONLY_V6_RAM_256K', (pkg_jit / 'materials/capture.so').read_bytes())
+            self.assertIn(b'A7R5_CAPTURE_CLEANUP_V3_RAM_256K', (pkg_jit / 'materials/capture-cleanup.so').read_bytes())
+            self.assertEqual(cfg_jit['capture_format'], 'ram-256k-v1')
+            self.assertEqual(cfg_jit['capture_chunk_count'], 96)
+            self.assertEqual(cfg_jit['capture_chunk_bytes'], 262144)
             self.assertEqual(cfg_jit['cleanup_ticket_path'], '/tmp_wbshd/a7r5-cleanup-' + run_id + '.ticket')
             self.assertTrue(LibjitCaptureOperation(pkg_jit).packet_limit == 4096)
 
@@ -543,11 +545,11 @@ class TestTrustUpdate(unittest.TestCase):
             cfg_kit = builder.build_capture_package(pkg_kit, 'kit', run_id, baseline)
             for name in ('blank-512', 'installed-boot-hook'):
                 self.assertIn(
-                    b'A7R5_CAPTURE_KIT_READONLY_V1_RAM_16K',
+                    b'A7R5_CAPTURE_KIT_READONLY_V2_RAM_256K',
                     (pkg_kit / f'materials/capture-{name}.so').read_bytes(),
                 )
                 self.assertIn(
-                    b'A7R5_CAPTURE_KIT_CLEANUP_V1_RAM_16K',
+                    b'A7R5_CAPTURE_KIT_CLEANUP_V2_RAM_256K',
                     (pkg_kit / f'materials/cleanup-{name}.so').read_bytes(),
                 )
             self.assertEqual(cfg_kit['capture_kit_so_path'], '/tmp_wbshd/a7r5-capture-' + run_id + '.so')
@@ -684,7 +686,7 @@ class TestTrustUpdate(unittest.TestCase):
                 self.assertTrue(report['capture_verified'])
                 self.assertTrue(report['native_capture_complete'])
                 self.assertEqual(report['capture_sha256'], hashlib.sha256(CAPTURE_IMAGE).hexdigest())
-                self.assertEqual(report['capture_download_chunks'], 1532)
+                self.assertEqual(report['capture_download_chunks'], 96)
                 self.assertEqual(report['partition_writes'], 0)
                 self.assertEqual(report['trigger_attempts'], 2)
                 self.assertEqual(report['fixed_writes_attempted'], 4)
@@ -987,6 +989,7 @@ class TestTrustUpdate(unittest.TestCase):
             self.assertFalse(res['succeeded'])
             self.assertNotIn('trust', counters)
             self.assertIn('44', res['failure'])
+            self.assertNotIn('ld.so.preload', res['failure'])
             self.assertTrue(res['capture_report']['recovery_required'])
             self.assertIn('--restore-only', res['recovery_hint'])
             self.assertFalse((Path(tmp) / 'run/package').exists())
@@ -1181,6 +1184,183 @@ class TestTrustUpdate(unittest.TestCase):
                 second = update_trust._create_run_dir('fedcba9876543210fedcba9876543210')
                 self.assertEqual(chown_calls, [])
                 self.assertTrue(second.is_dir())
+
+    def _prepare_interrupted_capture_run(self, run_dir, engine, downloaded_count, *, capture_run_id='1234567890abcdef1234567890abcdef'):
+        baseline = self._host_baseline()
+        pkg = Path(run_dir) / 'capture/package'
+        cfg = builder.build_capture_package(pkg, engine, capture_run_id, baseline)
+        cfg['version_sha256'] = hashlib.sha256(CAPTURE_VER).hexdigest()
+        cfg['loader_sha256'] = hashlib.sha256(CAPTURE_LDR).hexdigest()
+        cfg['loader_bytes'] = len(CAPTURE_LDR)
+        (pkg / 'config.json').write_text(json.dumps(cfg))
+
+        session_dir = Path(run_dir) / 'capture/session'
+        session_dir.mkdir(parents=True, exist_ok=True)
+        image_sha = hashlib.sha256(CAPTURE_IMAGE).hexdigest()
+        chunk_bytes = int(cfg['capture_chunk_bytes'])
+        for index in range(downloaded_count):
+            (session_dir / f'partition-chunk-{index:03d}.bin').write_bytes(
+                CAPTURE_IMAGE[index * chunk_bytes : (index + 1) * chunk_bytes]
+            )
+        (session_dir / 'summary.json').write_text(
+            json.dumps(
+                {
+                    'native_capture_complete': True,
+                    'native_capture_sha256': image_sha,
+                    'capture_download_chunks': downloaded_count,
+                    'capture_expected_chunks': cfg['capture_chunk_count'],
+                    'capture_cleanup_verified': False,
+                }
+            )
+        )
+        return cfg
+
+    def test_resume_capture_reuses_chunks_and_completes_both_engines(self):
+        """断点接续必须复用已落盘分块、仅补下剩余分块并触发一次清理后完成写入闭环。"""
+        preload = bytes.fromhex(self.materials['profile']['preload_baselines'][0][1])
+        for engine in ('libjit', 'kit'):
+            with self.subTest(engine=engine), tempfile.TemporaryDirectory(prefix='a7r5-resume-') as tmp:
+                run1 = Path(tmp) / 'trust-update-20261127T135626Z-12345678'
+                cfg = self._prepare_interrupted_capture_run(run1, engine, downloaded_count=5)
+                counters = {}
+                read_chunks = []
+
+                def resume_session(output, operation, timeout_seconds=120):
+                    Path(output).mkdir(parents=True, exist_ok=True)
+                    if isinstance(operation, ExistingCaptureOperation):
+                        counters['resume'] = counters.get('resume', 0) + 1
+                        driver = CaptureStubDriver(engine, operation.run_id, cfg, preload)
+                        # 原先已捕获写入控制态与全部 RAM 分块；只需模拟 cleanup（stage=1）和读分块。
+                        driver.stage = 0
+                        driver._trigger()  # 生成原任务的 control state/output 与 RAM part-*
+                        driver.stage_polls[operation.control_prefix + '.state'] = 1
+                        # 拦截 read 请求以记录真正通过 USB 读取的 part 索引
+                        orig_write = driver.write
+
+                        def tracked_write(packet):
+                            size, func, seq, *meta = HEADER.unpack_from(packet)
+                            body = packet[HEADER.size :]
+                            group, cmd = struct.unpack_from('<HH', body)
+                            if cmd == 15:
+                                selected = driver._wire_to_path(body[5:-1])
+                                if '.part-' in selected:
+                                    read_chunks.append(int(selected.rsplit('.part-', 1)[1]))
+                            return orig_write(packet)
+
+                        driver.write = tracked_write
+                        report = {}
+                        operation(driver, Path(output), lambda *a, **k: None, report)
+                        if operation.safe_to_stop:
+                            report.update(service_stop_attempts=1, service_stop_result='returned')
+                        return report
+                    return self._auto_session(counters=counters)(output, operation, timeout_seconds=timeout_seconds)
+
+                res = update_trust.run_update(
+                    engine,
+                    host_mod=self._fake_host_mod(),
+                    builder_mod=self._fake_builder(),
+                    session_fn=resume_session,
+                    capture_mod=capture_flow,
+                    out_dir=Path(tmp) / 'run2',
+                    resume_from=run1,
+                )
+                self.assertTrue(res['succeeded'], res.get('failure'))
+                self.assertEqual(counters, {'resume': 1, 'trust': 1})
+                self.assertEqual(res['resumed_from'], str(run1))
+                self.assertEqual(res['capture_report']['capture_reused_chunks'], 5)
+                self.assertEqual(res['capture_report']['trigger_attempts'], 1)
+                self.assertEqual(res['capture_report']['fixed_writes_attempted'], 2)
+                self.assertEqual(read_chunks, list(range(5, 96)))
+                self.assertEqual(res['capture_receipt']['sha256'], hashlib.sha256(CAPTURE_IMAGE).hexdigest())
+
+    def test_auto_detect_resumable_prompt_and_fallback_when_camera_rebooted(self):
+        """直接重跑命中交互接续且相机已重启清空 RAM 时，必须安全退出 0336 并回退重抓成功。"""
+        from unittest import mock
+
+        preload = bytes.fromhex(self.materials['profile']['preload_baselines'][0][1])
+        with tempfile.TemporaryDirectory(prefix='a7r5-resume-gone-') as tmp:
+            project_root = Path(tmp)
+            local_dir = project_root / '.local'
+            run1 = local_dir / 'trust-update-20261127T135626Z-12345678'
+            self._prepare_interrupted_capture_run(run1, 'kit', downloaded_count=3)
+
+            counters = {}
+
+            def session(output, operation, timeout_seconds=120):
+                Path(output).mkdir(parents=True, exist_ok=True)
+                if isinstance(operation, ExistingCaptureOperation):
+                    counters['resume'] = counters.get('resume', 0) + 1
+                    # 不写入原控制文件，模拟相机已重启清空 RAM（返回 0x10000006）
+                    driver = CaptureStubDriver('kit', operation.run_id, operation.config, preload)
+                    report = {}
+                    try:
+                        operation(driver, Path(output), lambda *a, **k: None, report)
+                    except Exception as exc:
+                        report['failure'] = f'{type(exc).__name__}: {exc}'
+                    if operation.safe_to_stop:
+                        report.update(service_stop_attempts=1, service_stop_result='returned')
+                    return report
+                return self._auto_session(counters=counters)(output, operation, timeout_seconds=timeout_seconds)
+
+            prompts = []
+            with mock.patch.object(update_trust, 'PROJECT', project_root):
+                res = update_trust.run_update(
+                    'kit',
+                    host_mod=self._fake_host_mod(),
+                    builder_mod=self._fake_builder(),
+                    session_fn=session,
+                    capture_mod=capture_flow,
+                    out_dir=local_dir / 'run2',
+                    allow_prompt_resume=True,
+                    prompt_fn=lambda msg: prompts.append(msg) or 'y',
+                )
+            self.assertTrue(res['succeeded'], res.get('failure'))
+            self.assertEqual(len(prompts), 1)
+            self.assertEqual(counters, {'resume': 1, 'capture': 1, 'trust': 1})
+
+            # 若用户显式指定 --resume，相机已重启清空 RAM 时不能静默重抓，应明确报错且相机可恢复
+            res_explicit = update_trust.run_update(
+                'kit',
+                host_mod=self._fake_host_mod(),
+                builder_mod=self._fake_builder(),
+                session_fn=session,
+                capture_mod=capture_flow,
+                out_dir=local_dir / 'run3',
+                resume_from=run1,
+            )
+            self.assertFalse(res_explicit['succeeded'])
+            self.assertIn('ResumableCaptureGoneError', res_explicit['failure'])
+
+    def test_default_engine_is_kit_and_resumable_scan_stops_after_success(self):
+        """update_trust 默认必须选用 kit；且已有更晚成功记录时不再提示更早的失败现场。"""
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory(prefix='a7r5-scan-stop-') as tmp:
+            local_dir = Path(tmp)
+            with (
+                mock.patch.object(update_trust, 'LOCK_PATH', local_dir / 'test.lock'),
+                mock.patch.object(update_trust.os, 'geteuid', return_value=0),
+                mock.patch.object(update_trust, 'run_update', return_value={'succeeded': True}) as run_mock,
+            ):
+                code = update_trust.main([])
+            self.assertEqual(code, 0)
+            self.assertEqual(run_mock.call_args.args[0], 'kit')
+
+            old_fail = local_dir / 'trust-update-20261129T104747Z-11111111'
+            self._prepare_interrupted_capture_run(old_fail, 'kit', downloaded_count=2)
+            self.assertIsNotNone(capture_flow.find_resumable_capture(local_dir))
+
+            # 中间仅执行过 --restore-only 时，仍应保留对之前未完成现场的接续提示
+            restore_only = local_dir / 'trust-update-20261129T105000Z-22222222'
+            restore_only.mkdir(parents=True)
+            (restore_only / 'result.json').write_text(json.dumps({'action': 'restore_only', 'succeeded': True}))
+            self.assertEqual(capture_flow.find_resumable_capture(local_dir)['run_dir'], str(old_fail))
+
+            # 一旦已有更晚完成的 update_trust / 镜像落盘，更早失败目录不再被提示接续
+            newer_ok = local_dir / 'trust-update-20261129T105500Z-33333333'
+            newer_ok.mkdir(parents=True)
+            (newer_ok / 'result.json').write_text(json.dumps({'action': 'update_trust', 'succeeded': True}))
+            self.assertIsNone(capture_flow.find_resumable_capture(local_dir))
 
 
 if __name__ == '__main__':
