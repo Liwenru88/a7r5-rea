@@ -1,30 +1,52 @@
 {
-  "schema": "r5-filter-description/1",
-  "id": "KCKodachrome641987-NB",
-  "name": "Kodachrome 64 1987 NB",
-  "short_name": "K64-87-NB",
-  "series": "Kodachrome",
-  "description": "",
-  "updated": "2026-11-23",
-  "sha256": "2c2b17f21e3d9eb91509b465d4ec75a213ea113979cc8c6580ce87994877703f",
-  "camera_tested": false,
-  "order": 75,
-  "type": "color-film",
-  "training_error": {
-    "status": "available",
-    "metric": "ΔE00",
-    "mean": 1.267979252567289,
-    "p95": 3.1550975846236518,
-    "maximum": 9.761627576548475,
-    "samples": 17343,
-    "split": "test",
-    "protocol": "v45-workbench-test-17343",
-    "label": "v4.5 训练台测试集",
-    "dataset_id": "v4.5-sony100mp-5300k-sim-center5-20261029",
-    "encoding": "float display sRGB (clip 0..1, no 8-bit quantization) -> D65 Lab -> CIEDE2000",
-    "operator_sha256": "1d74680defab8ceb9dfe92b39bb5e16cbcd0e73abbe62e9fd1126d980557b195",
-    "parameter_sha256": "59f62297f914548e3ef35ba24edf180c31a77987c9307fd36d771fe0c5e6e7bb",
-    "source": "cpu_recompute_float_srgb",
-    "note": "最终整数原生参数与打包网格，按该任务记录的算子评测。"
+ "schema": "r5-filter-description/1",
+ "id": "K64-87-NB",
+ "name": "Kodachrome 64 1987 NB",
+ "short_name": "K64-87-NB",
+ "series": "Kodachrome",
+ "description": "v5 三色温版本：3548K / 5419K / 6504K；保留日光主锚并加入暖光与高色温外推约束。",
+ "updated": "2026-12-14",
+ "sha256": "84f1e707447833cdac06c0c800deef63330a20be9907a4cd22ec95b641675e23",
+ "camera_tested": false,
+ "order": 75,
+ "type": "color-film",
+ "training_error": {
+  "status": "available",
+  "metric": "ΔE00",
+  "mean": 1.156489558075771,
+  "p95": 2.514758887686937,
+  "maximum": 7.261011355074686,
+  "samples": 18006,
+  "split": "test",
+  "protocol": "v5-chart-3cct-center5-20261214",
+  "label": "v5 三色温色卡 · 5419K 主锚独立测试",
+  "dataset_id": "v5-sony100mp-a1_5419k-center5-20261211",
+  "operator_sha256": "cc6579ebb3c5822417354a662ebbcc3958bf2b896984ae59945bed0488e3f2b3",
+  "by_illuminant": {
+   "B_3548K": {
+    "kelvin": 3548,
+    "samples": 18040,
+    "mean": 1.205525081650767,
+    "p95": 2.603006641360527,
+    "p99": 3.6798476602812387,
+    "maximum": 9.221940573353702
+   },
+   "A1_5419K": {
+    "kelvin": 5419,
+    "samples": 18006,
+    "mean": 1.156489558075771,
+    "p95": 2.514758887686937,
+    "p99": 3.679144771067267,
+    "maximum": 7.261011355074686
+   },
+   "High_6504K": {
+    "kelvin": 6504,
+    "samples": 18042,
+    "mean": 1.1728362476108114,
+    "p95": 2.558211773685643,
+    "p99": 3.6999540776514666,
+    "maximum": 7.238702558199535
+   }
   }
+ }
 }

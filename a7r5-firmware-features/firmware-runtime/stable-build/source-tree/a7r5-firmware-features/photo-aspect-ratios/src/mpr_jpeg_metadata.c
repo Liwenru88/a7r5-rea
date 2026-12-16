@@ -37,16 +37,21 @@ static uint32_t jpeg_dimensions(const uint8_t *p, uint32_t bytes,
 /* 分类为真实 Exif getter 278800 对这些精确 WH 的输出；generic
  * 273bbc 的旧区间不同。正式门逐项以完整原生 Exif getter 对照。 */
 static const uint16_t crops[R5_CUSTOM_SIZE_COUNT][4] = R5_CUSTOM_METADATA_ROWS;
+static const uint16_t apsc_crops[R5_APSC_S_COUNT][4] = R5_APSC_S_METADATA_ROWS;
 void aspect_mpr_jpeg_metadata(void *object, const uint8_t *add, uint8_t *meta)
 {
     uint8_t *owned = object;
-    uint32_t id = R5_CUSTOM_SIZE_COUNT, w = 0, h = 0;
+    const uint16_t *matched = NULL;
+    uint32_t w = 0, h = 0;
     if (pointer(object) == (const void *)aspect_mpr_native_jpeg_vtable
         && pointer(add) && jpeg_dimensions(pointer(add + 0x158),
                                             word(add + 0x150), &w, &h)) {
-        for (id = 0; id < R5_CUSTOM_SIZE_COUNT; ++id)
-            if (w == crops[id][0] && h == crops[id][1]) break;
-        if (id < R5_CUSTOM_SIZE_COUNT) {
+        for (uint32_t id = 0; id < R5_CUSTOM_SIZE_COUNT; ++id)
+            if (w == crops[id][0] && h == crops[id][1]) { matched = crops[id]; break; }
+        if (!matched)
+            for (uint32_t id = 0; id < R5_APSC_S_COUNT; ++id)
+                if (w == apsc_crops[id][0] && h == apsc_crops[id][1]) { matched = apsc_crops[id]; break; }
+        if (matched) {
             uint8_t *source = owned + 0x13c0;
             *(uint32_t *)(source + 0x5c) = w;
             *(uint32_t *)(source + 0x60) = h;
@@ -55,12 +60,12 @@ void aspect_mpr_jpeg_metadata(void *object, const uint8_t *add, uint8_t *meta)
         }
     }
     aspect_mpr_native_cammeta(object, add, meta);
-    if (id < R5_CUSTOM_SIZE_COUNT) {
+    if (matched) {
         meta[0] = 1;
         *(uint32_t *)(meta + 4) = w;
         *(uint32_t *)(meta + 8) = h;
-        meta[0xc] = (uint8_t)crops[id][2];
-        *(uint32_t *)(meta + 0x10) = crops[id][3];
+        meta[0xc] = (uint8_t)matched[2];
+        *(uint32_t *)(meta + 0x10) = matched[3];
     }
 }
 

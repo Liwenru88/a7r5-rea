@@ -20,6 +20,11 @@ typedef struct {
     uint8_t tasks[TASK_COUNT];
 } AspectState;
 
+typedef struct {
+    uint32_t seq, pad, id;
+} Asp2Bridge;
+
+#define asp2  (*(Asp2Bridge *)0x1a39490u)
 #define state (*(AspectState *)0x1a394a0u)
 _Static_assert(sizeof(AspectState) <= 512, "CP 比例状态超出 512B 限制");
 
@@ -91,10 +96,15 @@ static int is_jpeg(uintptr_t task) {
 
 void r5_cp_select(uintptr_t gfw, uint32_t wire) {
     uint32_t id = wire - 0xe0u + 4u;
+    uint32_t active = custom(id) ? id : 0u;
     uint32_t tok = (__atomic_load_n(&state.selection, __ATOMIC_RELAXED) & ~15u) + 16u;
+    uint32_t aseq = __atomic_load_n(&asp2.seq, __ATOMIC_RELAXED) + 2u;
+    __atomic_store_n(&asp2.seq, aseq | 1u, __ATOMIC_SEQ_CST);
     __atomic_store_n(&state.selection, tok, __ATOMIC_SEQ_CST);
-    *(volatile uint32_t *)(gfw + GFW_ASPECT) = custom(id) ? 2u : wire;
-    __atomic_store_n(&state.selection, custom(id) ? (tok | id) : tok, __ATOMIC_RELEASE);
+    *(volatile uint32_t *)(gfw + GFW_ASPECT) = active ? 2u : wire;
+    __atomic_store_n(&asp2.id, active, __ATOMIC_RELEASE);
+    __atomic_store_n(&asp2.seq, aseq, __ATOMIC_RELEASE);
+    __atomic_store_n(&state.selection, active ? (tok | active) : tok, __ATOMIC_RELEASE);
 }
 
 void *r5_cp_snapshot(void *dst, const void *src, uint32_t bytes, uint32_t caller) {
@@ -145,12 +155,15 @@ void *r5_cp_clone_copy(void *dst, const void *src, uint32_t bytes) {
     return res;
 }
 
-void r5_cp_pool_release(uintptr_t pool, uintptr_t task) {
-    if (pool == POOL) {
+uint32_t r5_cp_pool_release(uintptr_t pool, uintptr_t task) {
+    /* 仅在原生回池返回成功且链表头与可用计数确认增长时清除任务槽归属，防误清在途任务。 */
+    uint32_t avail_before = pool == POOL ? r32(pool + 8u) : 0;
+    uint32_t ok = ((uint32_t (*)(uintptr_t, uintptr_t))0xae0993u)(pool, task);
+    if (pool == POOL && ok && r32(pool) == (uint32_t)task && r32(pool + 8u) > avail_before) {
         uint8_t *e = slot(task);
         if (e) __atomic_store_n(e, 0, __ATOMIC_RELEASE);
     }
-    ((void (*)(uintptr_t, uintptr_t))0xae0993u)(pool, task);
+    return ok;
 }
 
 void *r5_cp_jpeg_copy(void *dst, const void *src, uint32_t bytes, uintptr_t task) {

@@ -18,13 +18,10 @@ static uint32_t word(const uint8_t *p) { return *(const uint32_t *)p; }
 static uint32_t aspect_match_custom_wh(uint32_t w, uint32_t h)
 {
     static const uint16_t sizes[R5_CUSTOM_SIZE_COUNT][2] = R5_CUSTOM_SIZE_PAIRS;
-    static const uint16_t apsc_s[6][2] = {
-        {3120, 1104}, {3120, 1152}, {2608, 2080},
-        {2432, 2080}, {3120, 1632}, {3120, 1328}
-    };
+    static const uint16_t apsc_s[R5_APSC_S_COUNT][2] = R5_APSC_S_PAIRS;
     for (uint32_t i = 0; i < R5_CUSTOM_SIZE_COUNT; ++i)
         if (w == sizes[i][0] && h == sizes[i][1]) return i / 3 + 4;
-    for (uint32_t i = 0; i < 6; ++i)
+    for (uint32_t i = 0; i < R5_APSC_S_COUNT; ++i)
         if (w == apsc_s[i][0] && h == apsc_s[i][1]) return i + 4;
     return 0;
 }

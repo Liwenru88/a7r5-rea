@@ -81,13 +81,7 @@ void r5_aspect_restore_once(void) {
         __atomic_store_n(&aspect_session.persist_status, 1, __ATOMIC_RELEASE);
 }
 
-int r5_aspect_save(unsigned id) {
-    unsigned claim = 0;
-    if (!__atomic_compare_exchange_n(&aspect_session.save_claim, &claim, 1, 0,
-                                     __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
-        return -7;
-    __atomic_store_n(&aspect_session.restore_claim, 1, __ATOMIC_RELEASE);
-
+static int save_one(unsigned id) {
     struct api a;
     int rc = -1, dir = -1, fd = -1;
     size_t used = 0;
@@ -114,6 +108,36 @@ done:
     if (fd >= 0 && a.close(fd)) rc = -6;
     if (dir >= 0 && a.close(dir)) rc = -6;
     __atomic_store_n(&aspect_session.persist_status, rc ? rc : 1, __ATOMIC_RELEASE);
+    return rc;
+}
+
+int r5_aspect_save(unsigned id) {
+    /* 连续快切画幅时通过 aspect_session.save_requested 合并最新选择，不丢弃最后一次输入。 */
+    uint32_t encoded = 0x100u | (valid(id) ? id : 0u);
+    __atomic_store_n(&aspect_session.save_requested, encoded, __ATOMIC_RELEASE);
+    __atomic_store_n(&aspect_session.restore_claim, 1, __ATOMIC_RELEASE);
+    unsigned claim = 0;
+    if (!__atomic_compare_exchange_n(&aspect_session.save_claim, &claim, 1, 0,
+                                     __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+        return 0;
+    int rc = 0;
+    for (;;) {
+        uint32_t next = __atomic_exchange_n(&aspect_session.save_requested, 0, __ATOMIC_ACQ_REL);
+        if (!next) break;
+        rc = save_one(next & 0xffu);
+    }
     __atomic_store_n(&aspect_session.save_claim, 0, __ATOMIC_RELEASE);
+    if (__atomic_load_n(&aspect_session.save_requested, __ATOMIC_ACQUIRE)) {
+        claim = 0;
+        if (__atomic_compare_exchange_n(&aspect_session.save_claim, &claim, 1, 0,
+                                         __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+            for (;;) {
+                uint32_t next = __atomic_exchange_n(&aspect_session.save_requested, 0, __ATOMIC_ACQ_REL);
+                if (!next) break;
+                rc = save_one(next & 0xffu);
+            }
+            __atomic_store_n(&aspect_session.save_claim, 0, __ATOMIC_RELEASE);
+        }
+    }
     return rc;
 }

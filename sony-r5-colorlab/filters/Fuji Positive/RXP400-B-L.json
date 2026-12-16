@@ -1,30 +1,52 @@
 {
-  "schema": "r5-filter-description/1",
-  "id": "FPProvia400X-B-L",
-  "name": "Elite Fuji Provia400X B (linear)",
-  "short_name": "RXP400-B-L",
-  "series": "Fuji Positive",
-  "description": "",
-  "updated": "2026-11-23",
-  "sha256": "c1c5efc4eda713ad04e72f723a98dca2fd45a4c222858bc3d0d453ae7b6d86d0",
-  "camera_tested": false,
-  "order": 60,
-  "type": "color-film",
-  "training_error": {
-    "status": "available",
-    "metric": "ΔE00",
-    "mean": 1.224568640170123,
-    "p95": 3.0496388213161474,
-    "maximum": 7.454010848387553,
-    "samples": 17343,
-    "split": "test",
-    "protocol": "v45-workbench-test-17343",
-    "label": "v4.5 训练台测试集",
-    "dataset_id": "v4.5-sony100mp-5300k-sim-center5-20261029",
-    "encoding": "float display sRGB (clip 0..1, no 8-bit quantization) -> D65 Lab -> CIEDE2000",
-    "operator_sha256": "adcac4c201dd873c7a7f35a79abb4d59986a071443ac65a56208f69cf9c85809",
-    "parameter_sha256": "57e379923ad43c9a9e6e6303ee83be03c9526c55fb23948b0722f4eee42d423e",
-    "source": "cpu_recompute_float_srgb",
-    "note": "最终整数原生参数与打包网格，按该任务记录的算子评测。"
+ "schema": "r5-filter-description/1",
+ "id": "RXP400-B-L",
+ "name": "Elite Fuji Provia400X B (linear)",
+ "short_name": "RXP400-B-L",
+ "series": "Fuji Positive",
+ "description": "v5 三色温版本：3548K / 5419K / 6504K；保留日光主锚并加入暖光与高色温外推约束。",
+ "updated": "2026-12-14",
+ "sha256": "7ac54c079b0635ad553e52733163809ff13e24b7a956db2421f1d6403ef85552",
+ "camera_tested": false,
+ "order": 60,
+ "type": "color-film",
+ "training_error": {
+  "status": "available",
+  "metric": "ΔE00",
+  "mean": 2.069465296082915,
+  "p95": 4.3975195845857415,
+  "maximum": 17.38686868004304,
+  "samples": 18006,
+  "split": "test",
+  "protocol": "v5-chart-3cct-center5-20261214",
+  "label": "v5 三色温色卡 · 5419K 主锚独立测试",
+  "dataset_id": "v5-sony100mp-a1_5419k-center5-20261211",
+  "operator_sha256": "cc6579ebb3c5822417354a662ebbcc3958bf2b896984ae59945bed0488e3f2b3",
+  "by_illuminant": {
+   "B_3548K": {
+    "kelvin": 3548,
+    "samples": 18040,
+    "mean": 2.108073821376371,
+    "p95": 4.52968399253205,
+    "p99": 7.358808255419822,
+    "maximum": 16.138538052805465
+   },
+   "A1_5419K": {
+    "kelvin": 5419,
+    "samples": 18006,
+    "mean": 2.069465296082915,
+    "p95": 4.3975195845857415,
+    "p99": 7.340058320177751,
+    "maximum": 17.38686868004304
+   },
+   "High_6504K": {
+    "kelvin": 6504,
+    "samples": 18042,
+    "mean": 2.0679926025919007,
+    "p95": 4.2927987479401635,
+    "p99": 7.0746101981263205,
+    "maximum": 17.207777044794227
+   }
   }
+ }
 }

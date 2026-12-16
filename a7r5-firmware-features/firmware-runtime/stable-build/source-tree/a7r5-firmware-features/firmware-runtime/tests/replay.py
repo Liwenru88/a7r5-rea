@@ -22,10 +22,22 @@ def components():
     patch = record['unified']
     raw = (BUILD / 'appFw.so').read_bytes()
     import hashlib
-    assert hashlib.sha256(raw).hexdigest() == record['AP_sha256'] == patch['target_sha256']
+    assert hashlib.sha256(raw).hexdigest() == record['AP_sha256']
+    if 'waveform_AP' in record:
+        assert hashlib.sha256(raw).hexdigest() == record['waveform_AP']['target_sha256']
+        assert record['waveform_AP']['source_sha256'] == record['aspect_AP']['target_sha256']
+        unified_raw = (BUILD / 'unified/appFw.so').read_bytes()
+        assert hashlib.sha256(unified_raw).hexdigest() == patch['target_sha256'] == record['aspect_AP']['source_sha256']
+    elif 'aspect_AP' in record:
+        assert hashlib.sha256(raw).hexdigest() == record['aspect_AP']['target_sha256']
+        unified_raw = (BUILD / 'unified/appFw.so').read_bytes()
+        assert hashlib.sha256(unified_raw).hexdigest() == patch['target_sha256'] == record['aspect_AP']['source_sha256']
+    else:
+        assert hashlib.sha256(raw).hexdigest() == patch['target_sha256']
+        unified_raw = raw
     cp = (BUILD / 'cpapp-b.bin').read_bytes()
     assert hashlib.sha256(cp).hexdigest() == record['CP_sha256']
-    before = bytearray(raw[:patch['source_bytes']])
+    before = bytearray(unified_raw[:patch['source_bytes']])
     for p in reversed(patch['patches']):
         data = bytes.fromhex(p['before'])
         before[p['offset']:p['offset'] + len(data)] = data
@@ -55,6 +67,11 @@ class Replay(BaseReplay):
     def __init__(self, files=None, cards=None, native_selector=0):
         self.fail_selection_rename = False
         super().__init__(candidate, cp_raw, files=files, cards=cards, native_selector=native_selector)
+        # 模拟 CP 启动期 0x1086d0 -> wfm2_cp_loader：将 waveform_CP 载荷装载至 0x126000 并清零 0x127000
+        if 'waveform_CP' in receipt:
+            wfm = receipt['waveform_CP']
+            self.cp.write(wfm['rx_va'], self.cp.read(wfm['payload_source_va'], wfm['payload_bytes']))
+            self.cp.write(wfm['rw_va'], bytes(0x1000))
 
     @staticmethod
     def storage_names():

@@ -169,12 +169,14 @@ def test_new_library_identity_does_not_reinterpret_saved_slot(manual_native):
 def test_retained_cp_resource_failure_restores_prior_library():
     first = selected13()
     r = FaultReplay(files=first.files, cards={'A:/R5NATIVE.BIN': changed_recipe()})
+    # 3A.1 瘦身后单代 486352B，两代不再超出 1MiB 默认预算；收紧剩余额度以复现次代堆分配拒绝。
+    first.cp.heap_used = 1048576 - 486352 + 1
     r.cp = first.cp
     r.boot()
     assert r.selected() == (13, 13, 13)
     assert r.files['R5NATIVE.BIN'] == recipe()
     assert r.ap.call('r5_filter_available_mask') & 0xffffffff == 0xffffff
-    assert r.cp.heap_allocations == [947000]
+    assert r.cp.heap_allocations == [486352]
     r.record('stable-resource-fallback')
 
 
@@ -260,7 +262,7 @@ def test_power_epoch_change_recovers_prior_committed_selection():
     r.ap.call('r5_session_finish')
     assert r.selected() == (13, 13, 13)
     assert r.ap.call('r5_filter_pending') == 0
-    assert r.cp.heap_allocations == [947000] and not r.handles
+    assert r.cp.heap_allocations == [486352] and not r.handles
     r.record('stable-epoch-recovery')
 
 
@@ -345,7 +347,7 @@ def test_transient_initial_heap_failure_can_retry_without_leaking():
             return super().send(ap)
     r = TransientHeapReplay()
     r.boot()
-    assert r.failed_once and r.cp.heap_allocations == [947000]
+    assert r.failed_once and r.cp.heap_allocations == [486352]
     assert r.ap.call('r5_filter_available_mask') & 0xffffffff == 0xffffff
     r.choose(24)
     r.service()

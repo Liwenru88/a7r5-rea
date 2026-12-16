@@ -1,30 +1,52 @@
 {
-  "schema": "r5-filter-description/1",
-  "id": "FNPro400H-B",
-  "name": "Elite Fuji Pro400H B",
-  "short_name": "400H-B",
-  "series": "Fuji Negative",
-  "description": "",
-  "updated": "2026-11-23",
-  "sha256": "91ca75ac8fbce28ff0cf976144260407a485fce3db2e42ef50c991860cbc694a",
-  "camera_tested": false,
-  "order": 47,
-  "type": "color-film",
-  "training_error": {
-    "status": "available",
-    "metric": "ΔE00",
-    "mean": 1.2125367560283797,
-    "p95": 2.955848073350335,
-    "maximum": 8.642803407542594,
-    "samples": 17343,
-    "split": "test",
-    "protocol": "v45-workbench-test-17343",
-    "label": "v4.5 训练台测试集",
-    "dataset_id": "v4.5-sony100mp-5300k-sim-center5-20261029",
-    "encoding": "float display sRGB (clip 0..1, no 8-bit quantization) -> D65 Lab -> CIEDE2000",
-    "operator_sha256": "adcac4c201dd873c7a7f35a79abb4d59986a071443ac65a56208f69cf9c85809",
-    "parameter_sha256": "a4dfbfa4dc9c0197105946bb2715bdfd417099b0e74f3e63069b794b5a7991e4",
-    "source": "cpu_recompute_float_srgb",
-    "note": "最终整数原生参数与打包网格，按该任务记录的算子评测。"
+ "schema": "r5-filter-description/1",
+ "id": "400H-B",
+ "name": "Elite Fuji Pro400H B",
+ "short_name": "400H-B",
+ "series": "Fuji Negative",
+ "description": "v5 三色温版本：3548K / 5419K / 6504K；保留日光主锚并加入暖光与高色温外推约束。",
+ "updated": "2026-12-14",
+ "sha256": "afe1693465e7ecc4d9bea10c59fbd9d053ab91620daade098805a3cfcb5f971a",
+ "camera_tested": false,
+ "order": 47,
+ "type": "color-film",
+ "training_error": {
+  "status": "available",
+  "metric": "ΔE00",
+  "mean": 1.2952801350909493,
+  "p95": 2.908880268884354,
+  "maximum": 7.919819548384985,
+  "samples": 18006,
+  "split": "test",
+  "protocol": "v5-chart-3cct-center5-20261214",
+  "label": "v5 三色温色卡 · 5419K 主锚独立测试",
+  "dataset_id": "v5-sony100mp-a1_5419k-center5-20261211",
+  "operator_sha256": "cc6579ebb3c5822417354a662ebbcc3958bf2b896984ae59945bed0488e3f2b3",
+  "by_illuminant": {
+   "B_3548K": {
+    "kelvin": 3548,
+    "samples": 18040,
+    "mean": 1.3976928176441838,
+    "p95": 3.133224297238033,
+    "p99": 4.681656675756269,
+    "maximum": 16.575980836031587
+   },
+   "A1_5419K": {
+    "kelvin": 5419,
+    "samples": 18006,
+    "mean": 1.2952801350909493,
+    "p95": 2.908880268884354,
+    "p99": 4.001382580417318,
+    "maximum": 7.919819548384985
+   },
+   "High_6504K": {
+    "kelvin": 6504,
+    "samples": 18042,
+    "mean": 1.2948927594519715,
+    "p95": 2.881580695299453,
+    "p99": 3.9655353071385937,
+    "maximum": 7.454192303817475
+   }
   }
+ }
 }

@@ -164,6 +164,7 @@ def main() -> None:
     )
     parser.add_argument('original_pos', nargs='?', type=Path, default=None, help='原厂 4.00 BODYDATA.DAT 路径')
     parser.add_argument('-i', '--original', dest='original_opt', type=Path, default=None, help='原厂 4.00 BODYDATA.DAT 路径')
+    parser.add_argument('--filter-bin', type=Path, default=None, help='可选：随包附带的自定义 R5NATIVE.BIN 路径（默认使用 filters/ 编译）')
     parser.add_argument('-o', '--output', type=Path, default=None, help='输出目录（不存在的新路径）')
     parser.add_argument('--keep-work', action='store_true', help='导出到外部目录时保留 .local/ 中间构建目录')
     args = parser.parse_args()
@@ -171,7 +172,15 @@ def main() -> None:
     preflight_check()
     original = resolve_original_path(args.original_pos, args.original_opt)
     pkg_mod = load_module(HERE / 'container_package.py', 'stable_container_package')
-    filter_payload = pkg_mod.compile_default_filters()
+    if args.filter_bin is not None:
+        filter_path = args.filter_bin.expanduser().resolve()
+        if not filter_path.is_file():
+            raise FileNotFoundError(f'找不到指定的滤镜文件：{filter_path}')
+        filter_payload = filter_path.read_bytes()
+        if len(filter_payload) < 128 or filter_payload[:8] not in (b'R5CUST4\0', b'R5CUST5\0', b'R5CUST6\0'):
+            raise ValueError(f'滤镜文件头格式无效（需 R5CUST4/5/6）：{filter_path}')
+    else:
+        filter_payload = pkg_mod.compile_default_filters()
 
     stamp = datetime.now().strftime('%Y%m%d-%H%M%S')
     allowed_roots = (ROOT / '.local', ROOT / 'a7r5-firmware-features/builds')

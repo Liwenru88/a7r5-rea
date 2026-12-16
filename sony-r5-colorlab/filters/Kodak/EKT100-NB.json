@@ -1,30 +1,52 @@
 {
-  "schema": "r5-filter-description/1",
-  "id": "KEktar100-NB",
-  "name": "Elite Kodak Ektar100 NB",
-  "short_name": "EKT100-NB",
-  "series": "Kodak",
-  "description": "",
-  "updated": "2026-11-23",
-  "sha256": "4ba46709b29e5f33883cc6c97c7fbc70439304535a8822fb3f5688be223410e0",
-  "camera_tested": false,
-  "order": 86,
-  "type": "color-film",
-  "training_error": {
-    "status": "available",
-    "metric": "ΔE00",
-    "mean": 1.3951488571843866,
-    "p95": 3.3625937015730347,
-    "maximum": 11.630414925659263,
-    "samples": 17343,
-    "split": "test",
-    "protocol": "v45-workbench-test-17343",
-    "label": "v4.5 训练台测试集",
-    "dataset_id": "v4.5-sony100mp-5300k-sim-center5-20261029",
-    "encoding": "float display sRGB (clip 0..1, no 8-bit quantization) -> D65 Lab -> CIEDE2000",
-    "operator_sha256": "1d74680defab8ceb9dfe92b39bb5e16cbcd0e73abbe62e9fd1126d980557b195",
-    "parameter_sha256": "33a2587a331afd453ea8e00832202662d4855ded084c050ba86cc8d59a487c39",
-    "source": "cpu_recompute_float_srgb",
-    "note": "最终整数原生参数与打包网格，按该任务记录的算子评测。"
+ "schema": "r5-filter-description/1",
+ "id": "EKT100-NB",
+ "name": "Elite Kodak Ektar100 NB",
+ "short_name": "EKT100-NB",
+ "series": "Kodak",
+ "description": "v5 三色温版本：3548K / 5419K / 6504K；保留日光主锚并加入暖光与高色温外推约束。",
+ "updated": "2026-12-14",
+ "sha256": "b5716a02ed3b4a94335210f8c8e9a2dcdbb0e32967cef83f4230a8693457207a",
+ "camera_tested": false,
+ "order": 86,
+ "type": "color-film",
+ "training_error": {
+  "status": "available",
+  "metric": "ΔE00",
+  "mean": 1.588749583242606,
+  "p95": 3.6186878730190797,
+  "maximum": 8.855852243623454,
+  "samples": 18006,
+  "split": "test",
+  "protocol": "v5-chart-3cct-center5-20261214",
+  "label": "v5 三色温色卡 · 5419K 主锚独立测试",
+  "dataset_id": "v5-sony100mp-a1_5419k-center5-20261211",
+  "operator_sha256": "cc6579ebb3c5822417354a662ebbcc3958bf2b896984ae59945bed0488e3f2b3",
+  "by_illuminant": {
+   "B_3548K": {
+    "kelvin": 3548,
+    "samples": 18040,
+    "mean": 1.6889880904865053,
+    "p95": 3.8553960014319597,
+    "p99": 5.682340349687409,
+    "maximum": 12.05888246476881
+   },
+   "A1_5419K": {
+    "kelvin": 5419,
+    "samples": 18006,
+    "mean": 1.588749583242606,
+    "p95": 3.6186878730190797,
+    "p99": 5.085716145454812,
+    "maximum": 8.855852243623454
+   },
+   "High_6504K": {
+    "kelvin": 6504,
+    "samples": 18042,
+    "mean": 1.620450003108258,
+    "p95": 3.6952920319544167,
+    "p99": 5.161543357844083,
+    "maximum": 9.357944403945758
+   }
   }
+ }
 }

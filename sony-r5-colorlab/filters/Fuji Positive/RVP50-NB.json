@@ -1,30 +1,52 @@
 {
-  "schema": "r5-filter-description/1",
-  "id": "FPVelvia50-NB",
-  "name": "Elite Fuji Velvia50 NB",
-  "short_name": "RVP50-NB",
-  "series": "Fuji Positive",
-  "description": "",
-  "updated": "2026-11-23",
-  "sha256": "7092a9bc9602f0f7354128e56420466d58db9647d8667e594c692243dab6b531",
-  "camera_tested": false,
-  "order": 69,
-  "type": "color-film",
-  "training_error": {
-    "status": "available",
-    "metric": "ΔE00",
-    "mean": 1.9784855689716447,
-    "p95": 5.446929283360578,
-    "maximum": 15.145316355357489,
-    "samples": 17343,
-    "split": "test",
-    "protocol": "v45-workbench-test-17343",
-    "label": "v4.5 训练台测试集",
-    "dataset_id": "v4.5-sony100mp-5300k-sim-center5-20261029",
-    "encoding": "float display sRGB (clip 0..1, no 8-bit quantization) -> D65 Lab -> CIEDE2000",
-    "operator_sha256": "adcac4c201dd873c7a7f35a79abb4d59986a071443ac65a56208f69cf9c85809",
-    "parameter_sha256": "46ffa4b1d281ba562d8f02536008e3fa729f4795f59f12f6965d1c50b523679a",
-    "source": "cpu_recompute_float_srgb",
-    "note": "最终整数原生参数与打包网格，按该任务记录的算子评测。"
+ "schema": "r5-filter-description/1",
+ "id": "RVP50-NB",
+ "name": "Elite Fuji Velvia50 NB",
+ "short_name": "RVP50-NB",
+ "series": "Fuji Positive",
+ "description": "v5 三色温版本：3548K / 5419K / 6504K；保留日光主锚并加入暖光与高色温外推约束。",
+ "updated": "2026-12-14",
+ "sha256": "c6e001656ecb9cc4931a4e296d9784b3c27a69ab080d3da89b12f64c8dcd949b",
+ "camera_tested": false,
+ "order": 69,
+ "type": "color-film",
+ "training_error": {
+  "status": "available",
+  "metric": "ΔE00",
+  "mean": 1.485188608106912,
+  "p95": 3.1693189728553346,
+  "maximum": 9.391690979071658,
+  "samples": 18006,
+  "split": "test",
+  "protocol": "v5-chart-3cct-center5-20261214",
+  "label": "v5 三色温色卡 · 5419K 主锚独立测试",
+  "dataset_id": "v5-sony100mp-a1_5419k-center5-20261211",
+  "operator_sha256": "cc6579ebb3c5822417354a662ebbcc3958bf2b896984ae59945bed0488e3f2b3",
+  "by_illuminant": {
+   "B_3548K": {
+    "kelvin": 3548,
+    "samples": 18040,
+    "mean": 1.5781949239178714,
+    "p95": 3.3768719284670805,
+    "p99": 4.668141501981727,
+    "maximum": 12.327445725520864
+   },
+   "A1_5419K": {
+    "kelvin": 5419,
+    "samples": 18006,
+    "mean": 1.485188608106912,
+    "p95": 3.1693189728553346,
+    "p99": 4.298705212319561,
+    "maximum": 9.391690979071658
+   },
+   "High_6504K": {
+    "kelvin": 6504,
+    "samples": 18042,
+    "mean": 1.4968000743304666,
+    "p95": 3.1836493025696906,
+    "p99": 4.271863111059502,
+    "maximum": 7.785485283029604
+   }
   }
+ }
 }

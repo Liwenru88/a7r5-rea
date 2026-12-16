@@ -24,6 +24,7 @@ static uint32_t *tag(void *ifd, uint32_t id, uint32_t count,
 int32_t aspect_mpr_raw_metadata(void *object, const uint8_t *cnv, int32_t bytes)
 {
     static const uint16_t crops[R5_CUSTOM_SIZE_COUNT][2] = R5_CUSTOM_SIZE_PAIRS;
+    static const uint16_t apsc_s[R5_APSC_S_COUNT][2] = R5_APSC_S_PAIRS;
     static const uint16_t scenes[6][2] = R5_SCENE_PAIRS;
     const uint8_t *app = object;
     uintptr_t lo = (uintptr_t)ptr(app + 8);
@@ -38,10 +39,14 @@ int32_t aspect_mpr_raw_metadata(void *object, const uint8_t *cnv, int32_t bytes)
     if (!geometry) return 0;
     uint32_t w = *(const uint16_t *)geometry;
     uint32_t h = *(const uint16_t *)(geometry + 4);
-    uint32_t id;
-    for (id = 0; id < R5_CUSTOM_SIZE_COUNT; ++id)
-        if (w == crops[id][0] && h == crops[id][1]) break;
-    if (id == R5_CUSTOM_SIZE_COUNT) return 0;
+    uint32_t ratio = 6;
+    for (uint32_t id = 0; id < R5_CUSTOM_SIZE_COUNT; ++id)
+        if (w == crops[id][0] && h == crops[id][1]) { ratio = id / 3; break; }
+    if (ratio == 6) {
+        for (uint32_t id = 0; id < R5_APSC_S_COUNT; ++id)
+            if (w == apsc_s[id][0] && h == apsc_s[id][1]) { ratio = id; break; }
+    }
+    if (ratio == 6) return 0;
     /* 与此调用点前原生strb写SOI使用同一BufferArea+10指针；
      * 不假设+18另一别名的缓存/同步语义。 */
     const uint8_t *scene = ptr(cnv + 0x1b8);
@@ -52,8 +57,8 @@ int32_t aspect_mpr_raw_metadata(void *object, const uint8_t *cnv, int32_t bytes)
         uint32_t bytes, width, height, components, rest[2];
     } jpeg = {scene + 0xa2, scene_bytes - 0xa2, 0, 0, 0, {0,0}};
     if (aspect_mpr_native_jpeg_size(&jpeg) != 0
-        || jpeg.width != scenes[id / 3][0]
-        || jpeg.height != scenes[id / 3][1]) return -1;
+        || jpeg.width != scenes[ratio][0]
+        || jpeg.height != scenes[ratio][1]) return -1;
     uint32_t *width = tag(ptr(app + 0x48), 0xa002, 1, lo, hi);
     uint32_t *height = tag(ptr(app + 0x48), 0xa003, 1, lo, hi);
     uint32_t *full = tag(ptr(app + 0x50), 0xb02b, 2, lo, hi);

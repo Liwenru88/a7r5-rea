@@ -120,10 +120,10 @@ def apply_resident_cp(raw: bytes, elf_bytes: bytes, *, source_sha: str) -> tuple
 
     patches = PatchSet(raw)
 
-    # 1. 扩展原生 BSS 清零循环至 0x1a396a0（覆盖 0x1a394a0..0x1a396a0，不触碰 0x1a39b80）
+    # 1. 扩展原生 BSS 清零循环至 0x1a39700（覆盖 ASP2 0x1a39490 + AspectState 0x1a394a0..0x1a396a0 + 实时3DLUT缓存 0x1a396a0..0x1a39700）
     if raw[0x5e3ee8 - BASE:0x5e3eec - BASE] != bytes.fromhex('683409e3'):
         raise ValueError('CP 原生 BSS 清零指令前像不符')
-    patches.put(0x5e3ee8 - BASE, bytes.fromhex('683409e3'), bytes.fromhex('a03609e3'), 'aspect-bss-clear-extend')
+    patches.put(0x5e3ee8 - BASE, bytes.fromhex('683409e3'), bytes.fromhex('003709e3'), 'aspect-bss-clear-extend')
 
     # 2. 搬迁 0xbefb80 (576B) 与 0xbefdc0 (576B) 至 0x1a39b80..0x1a3a000，紧接 0x1a3a000 矩阵之前
     curve_data = raw[0xbefb80 - BASE:0xbf0000 - BASE]

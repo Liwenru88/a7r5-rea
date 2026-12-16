@@ -28,12 +28,12 @@ def test_baseline_rejects_new_capability_before_allocating():
 
 
 def test_current_build_layouts_and_strict_inverse():
-    assert receipt['CP_heap_bytes'] == 947000 and receipt['CP_code_bytes'] <= 7568
+    assert receipt['CP_heap_bytes'] == 486352 and receipt['CP_code_bytes'] <= 8064
     assert receipt['AP_bss_bytes'] <= 327680 and receipt['unified']['custom_count'] == 24
     assert all(row['exit_code'] == 0 for row in receipt['commands'])
     elf = ELFFile(io.BytesIO(candidate[0]))
     loads = [s for s in elf.iter_segments() if s['p_type'] == 'PT_LOAD']
-    assert elf['e_phnum'] == 10 and all(s['p_flags'] in (4, 5, 6) for s in loads)
+    assert elf['e_phnum'] == 12 and all(s['p_flags'] in (4, 5, 6) for s in loads)
     for i, left in enumerate(loads):
         assert all(max(left['p_vaddr'], right['p_vaddr']) >= min(left['p_vaddr'] + left['p_memsz'], right['p_vaddr'] + right['p_memsz']) for right in loads[:i])
     assert receipt['local_AP']['inverse_exact'] and receipt['local_CP']['inverse_exact']
@@ -62,21 +62,22 @@ def assert_color(replay, slot):
     bank = cp.words(0x1a39448, 1)[0]
     view = cp.words(0x1a39458, 1)[0]
     assert view == bank + 79600 + slot * 24
-    table = cp.words(view + 12, 1)[0]
-    assert cp.read(table, 51 * 28) == cp.read(0x107e968, 51 * 28)
+    gen_id = cp.words(view + 12, 1)[0]
+    assert gen_id >= 1
     record = recipe()[128 + (slot - 1) * 2452:128 + slot * 2452]
     curve = record[716:1232]
+    expected_curve_va = bank + 64 + (slot - 1) * 2392 + 656
+    assert cp.read(expected_curve_va, 516) == curve
+    # 3A.1 零堆 Gamma 曲线解析：12 种原厂 Creative Look 基底静态/视频均直接返回堆中自定义曲线指针。
     wires = (0, 3, 2, 1, 16, 15, 19, 20, 17, 18, 5, 13)
+    in_buf = 0x3118000
     for base in range(12):
         for movie in (0, 1):
-            row = 51 + base * 2 + movie
-            channels = (6,) if movie else (0, 6)
-            for channel in channels:
-                pointer = cp.words(table + row * 28 + channel * 4, 1)[0]
-                assert cp.read(pointer, 516) == curve
-                native_row = cp.words(0x107eefc + wires[base] * 8 + movie * 4, 1)[0]
-                native_record = cp.words(0x107e968 + native_row * 28 + channel * 4, 1)[0]
-                assert cp.read(pointer + 516, 60) == cp.read(native_record + 516, 60)
+            row = cp.words(0x107eefc + wires[base] * 8 + movie * 4, 1)[0]
+            cp.write(in_buf, bytes(0x60))
+            cp.write(in_buf + 0x0c, struct.pack('<I', wires[base]))
+            cp.write(in_buf + 0x30, struct.pack('<I', row))
+            assert cp.call('r5_gamma_acquire_curve', in_buf) == expected_curve_va
     order = struct.unpack('<405H', cp.read(0xe8c1d8, 810))
     for level in range(8):
         expected = [0] * 405
@@ -104,7 +105,7 @@ def test_all24_transactions_names_colors_and_st_fl23_roundtrips():
     replay = Replay(cards={'A:/R5NATIVE.BIN': recipe()})
     replay.boot()
     assert replay.ap.call('r5_filter_available_mask') & 0xffffffff == 0xffffff
-    assert replay.cp.heap_allocations == [947000]
+    assert replay.cp.heap_allocations == [486352]
     assert replay.selected() == (0, 0, 0)
     for slot in range(1, 25):
         replay.choose(slot)
@@ -124,37 +125,30 @@ def test_all24_transactions_names_colors_and_st_fl23_roundtrips():
                 replay.choose(slot)
                 replay.service()
                 assert replay.selected() == (slot, slot, slot)
-    assert replay.cp.heap_allocations == [947000] and not replay.handles
+    assert replay.cp.heap_allocations == [486352] and not replay.handles
     replay.record('all24-roundtrips')
 
 
-def test_all11_gamma_getters_preserve_registers_flags_and_native_fallback():
+def test_gamma_three_point_hijack_preserves_native_fallback():
+    """3A.1 已撤除原 11 处 MOVT getter；验证未激活/非 Creative Look 路径严格回退原生。"""
     replay = Replay(files={'R5NATIVE.BIN': recipe()})
     replay.boot()
     cp = replay.cp
-    bank = cp.words(0x1a39448, 1)[0]
-    gates = json.loads((BUILD / 'work/gamma/getter_build423/gates.json').read_text())['records']
-    assert len(gates) == 11
-    for slot in (None, -1, 0, 24):
-        view = 0 if slot is None else 0x3120000 if slot == -1 else bank + 79600 + slot * 24
-        cp.write(0x1a39458, struct.pack('<I', view))
-        for gate in gates:
-            wanted = int(gate['original_pointer'], 16) if slot in (None, -1) else cp.words(view + gate['custom_bank_offset'], 1)[0]
-            for flags in (0, 0xf8000000):
-                saved = {n: 0x12340000 + n for n in range(13)}
-                for n, value in saved.items():
-                    cp.cpu.reg_write(getattr(A, 'UC_ARM_REG_R' + str(n)), value)
-                cp.cpu.reg_write(A.UC_ARM_REG_SP, cp.STACK + 0x8000)
-                cp.cpu.reg_write(A.UC_ARM_REG_LR, cp.STOP | 1)
-                cp.cpu.reg_write(A.UC_ARM_REG_CPSR, (cp.cpu.reg_read(A.UC_ARM_REG_CPSR) & ~0xf8000000) | flags)
-                resume = int(gate['resume'], 16)
-                cp.cpu.emu_start(int(gate['site'], 16) | 1, resume, count=1000)
-                assert cp.cpu.reg_read(A.UC_ARM_REG_PC) == resume
-                assert cp.cpu.reg_read(A.UC_ARM_REG_SP) == cp.STACK + 0x8000
-                assert cp.cpu.reg_read(A.UC_ARM_REG_LR) == cp.STOP | 1
-                assert cp.cpu.reg_read(A.UC_ARM_REG_CPSR) & 0xf8000000 == flags
-                for n, value in saved.items():
-                    assert cp.cpu.reg_read(getattr(A, 'UC_ARM_REG_R' + str(n))) == (wanted if n == gate['register'] else value)
+    assert not (BUILD / 'work/gamma/getter_build423').exists()
+    in_buf = 0x3118000
+    # 1. 未选自定义滤镜（slot=0）时返回 0（完全回退原厂曲线）
+    cp.write(in_buf, bytes(0x60))
+    cp.write(in_buf + 0x0c, struct.pack('<I', 0))
+    cp.write(in_buf + 0x30, struct.pack('<I', cp.words(0x107eefc, 1)[0]))
+    assert cp.call('r5_gamma_acquire_curve', in_buf) == 0
+    # 2. 选中槽 24 后，非 Creative Look wire（如 31）或非路由行（如 S-Log 行 40）仍返回 0
+    replay.choose(24)
+    replay.service()
+    cp.write(in_buf + 0x0c, struct.pack('<I', 31))
+    assert cp.call('r5_gamma_acquire_curve', in_buf) == 0
+    cp.write(in_buf + 0x0c, struct.pack('<I', 0))
+    cp.write(in_buf + 0x30, struct.pack('<I', 40))
+    assert cp.call('r5_gamma_acquire_curve', in_buf) == 0
 
 
 def test_rapid_high_slots_and_failure_preserve_ap_cp_file_then_retry():
@@ -210,7 +204,7 @@ def test_cold_without_sd_and_resume_reuse_actual_new_bank(slot):
     assert second.ap.call('r5_session_prepare') == 1
     second.ap.call('r5_stage411_child', second.ap.symbols['r5_stage411_state'], count=30000000)
     second.ap.call('r5_session_finish')
-    assert second.selected() == (slot, slot, slot) and second.cp.heap_allocations == [947000]
+    assert second.selected() == (slot, slot, slot) and second.cp.heap_allocations == [486352]
     assert second.files['R5NATIVE.BIN'] == recipe() and not second.handles
     second.record(f'restart-resume-{slot}')
 
@@ -244,7 +238,7 @@ def test_resource_failure_does_not_publish_or_overwrite():
     # 重新创建受限的同一服务边界；未测量任何实体堆。
     from runtime_support import CP
     replay.cp = CP(cp_raw)
-    replay.cp.receiver_services(budget=947000 - 1)
+    replay.cp.receiver_services(budget=486352 - 1)
     replay.boot()
     assert replay.ap.call('r5_filter_available_mask') & 0xffffffff == 0
     assert replay.cp.heap_allocations == [] and replay.selected()[2] is None
@@ -259,18 +253,20 @@ def test_new_generation_resource_rejection_preserves_published_bank_and_view():
     cp = first.cp
     bank = cp.words(0x1a39448, 1)[0]
     view = cp.words(0x1a39458, 1)[0]
-    before = hashlib.sha256(cp.read(bank, 81244) + cp.read(bank + 81344, 947000 - 81344)).hexdigest()
+    before = hashlib.sha256(cp.read(bank, 81244) + cp.read(bank + 81344, 486352 - 81344)).hexdigest()
     changed = bytearray(recipe())
     changed[128 + 23 * 2452 + 4] = ord('X')
     struct.pack_into('<I', changed, 112, 0)
     struct.pack_into('<I', changed, 112, zlib.crc32(changed))
     second = Replay(files=first.files, cards={'A:/R5NATIVE.BIN': bytes(changed)})
+    # 3A.1 瘦身后单代仅占 486352B，两代可并存 1MiB 预算；此处显式收紧剩余额度以复现次代分配受拒。
+    cp.heap_used = 1048576 - 486352 + 1
     second.cp = cp
     second.boot()
     assert second.ap.call('r5_filter_available_mask') & 0xffffffff == 0xffffff
     assert cp.words(0x1a39448, 1)[0] == bank and cp.words(0x1a39458, 1)[0] == view
-    assert hashlib.sha256(cp.read(bank, 81244) + cp.read(bank + 81344, 947000 - 81344)).hexdigest() == before
-    assert cp.heap_allocations == [947000] and second.ap.call('r5_filter_selected') == 24
+    assert hashlib.sha256(cp.read(bank, 81244) + cp.read(bank + 81344, 486352 - 81344)).hexdigest() == before
+    assert cp.heap_allocations == [486352] and second.ap.call('r5_filter_selected') == 24
     assert second.files['R5NATIVE.BIN'] == recipe()
     second.record('retained-bank-resource-rejection')
 

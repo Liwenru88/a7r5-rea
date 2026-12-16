@@ -11,11 +11,13 @@
 struct entry {uint8_t key[32];int8_t initial[8],saved[8],work[8];uint32_t revision,seeded;};
 static struct entry catalog[LIMIT];
 static uint16_t slots[R5_LOOK_SLOTS];
-static uint32_t count,ready,status,wire_seq,wire_enabled;
+static uint8_t slot_preset_mask[R5_LOOK_SLOTS];
+static int8_t slot_preset[R5_LOOK_SLOTS][8];
+static uint32_t count,ready,status,wire_seq,wire_enabled,wire_preset_mask;
 static uint64_t wire_receipt,wire_capture;
 static uint64_t generation;
 static uint8_t wire_key[32],committed_key[32];
-static int8_t wire_values[8],committed_values[8],wire_native[8],wire_actual[8];
+static int8_t wire_values[8],committed_values[8],wire_native[8],wire_actual[8],wire_preset[8];
 static uint32_t committed_enabled,committed_seq;
 static const int8_t low[8]={-9,-9,-9,0,-9,0,1,0};
 static const int8_t high[8]={9,9,9,9,9,9,5,9};
@@ -57,6 +59,17 @@ void r5_tune_identity(const struct r5_native_look *v,uint8_t out[32]){
  struct sha s={{0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19},0,{0},0};
  static const uint8_t domain[8]={'R','5','C','O','L','O','R','1'};uint8_t tail[72]={0x80};
  hash_bytes(&s,domain,8);hash_bytes(&s,v->cc1,sizeof v->cc1);hash_bytes(&s,v->block13,sizeof v->block13);hash_bytes(&s,v->gamma,sizeof v->gamma);hash_bytes(&s,v->grid,sizeof v->grid);
+ /* 仅扩展字段非零时纳入哈希，确保旧 v4/v5 配方身份与现网 R5TUNE2 100% 一致。 */
+ if(v->knee_mode || v->ygain0 || v->knee_point || v->knee_slope || v->tune_mask){
+  uint8_t ext[17];
+  ext[0]=(uint8_t)v->knee_mode;ext[1]=(uint8_t)(v->knee_mode>>8);
+  ext[2]=(uint8_t)v->ygain0;ext[3]=(uint8_t)(v->ygain0>>8);
+  ext[4]=(uint8_t)v->knee_point;ext[5]=(uint8_t)(v->knee_point>>8);
+  ext[6]=(uint8_t)v->knee_slope;ext[7]=(uint8_t)(v->knee_slope>>8);
+  ext[8]=v->tune_mask;
+  for(unsigned i=0;i<8;i++)ext[9+i]=(uint8_t)v->tune_preset[i];
+  hash_bytes(&s,ext,sizeof ext);
+ }
  uint64_t bits=s.bytes*8;unsigned pad=s.used<56?56-s.used:120-s.used;
  for(unsigned i=0;i<8;i++)tail[pad+i]=(uint8_t)(bits>>(56-8*i));hash_bytes(&s,tail,pad+8);
  for(unsigned i=0;i<32;i++)out[i]=(uint8_t)(s.h[i/4]>>(24-8*(i%4)));
@@ -99,7 +112,7 @@ static size_t encode(unsigned journal,const uint8_t old_selection[24],int overri
 }
 int r5_tune_library(struct r5_lut_directory *d,const struct r5_look_set *set){
  uint8_t selected[25];size_t n=0,sn=0;int rc,restoring=0;STORE(&ready,0);STORE(&status,0);count=0;generation=0;
- for(unsigned i=0;i<R5_LOOK_SLOTS;i++)slots[i]=0xffff;
+ for(unsigned i=0;i<R5_LOOK_SLOTS;i++){slots[i]=0xffff;slot_preset_mask[i]=0;zero(slot_preset[i],8);}
  if(r5_filter_selection_recovery()==1){
   rc=r5_stable_read425(d,R5_STABLE_RECOVERY,selected,sizeof selected,&sn);
   if(rc || sn!=24){STORE(&status,2);goto bind;}
@@ -118,17 +131,60 @@ int r5_tune_library(struct r5_lut_directory *d,const struct r5_look_set *set){
   if(!n || r5_stable_publish425(d,R5_STABLE_TUNE,r5_stable_scratch425,n)){STORE(&status,3);goto bind;}generation++;
  }
 bind:
- if(set)for(unsigned i=0;i<R5_LOOK_SLOTS;i++)if(set->valid_mask&(1u<<i)){
-  uint8_t key[32];r5_tune_identity(&set->look[i],key);int at=find(key);
-  if(at<0 && count<LIMIT){at=(int)count++;zero(&catalog[at],sizeof catalog[at]);copy(catalog[at].key,key,32);}
-  if(at>=0)slots[i]=(uint16_t)at;
+ if(set){
+  uint8_t keys[R5_LOOK_SLOTS][32];
+  uint8_t pinned[LIMIT];
+  zero(pinned,sizeof pinned);
+  /* 第 1 遍：先匹配当前 R5NATIVE.BIN 已存在于 R5TUNE.BIN 的身份并钉住，永不淘汰。 */
+  for(unsigned i=0;i<R5_LOOK_SLOTS;i++)if(set->valid_mask&(1u<<i)){
+   r5_tune_identity(&set->look[i],keys[i]);
+   int at=find(keys[i]);
+   if(at>=0){
+    slots[i]=(uint16_t)at;
+    pinned[at]=1;
+    slot_preset_mask[i]=set->look[i].tune_mask;
+    copy(slot_preset[i],set->look[i].tune_preset,8);
+   }
+  }
+  /* 第 2 遍：为未命中的新身份分配槽位；满 128 条时优先淘汰不在当前 24 槽且未改动偏移的历史条目，
+   * 若所有非在用条目均已改动偏移，则回退淘汰最老的一条非在用条目。 */
+  for(unsigned i=0;i<R5_LOOK_SLOTS;i++)if((set->valid_mask&(1u<<i)) && slots[i]==0xffffu){
+   int at=find(keys[i]);
+   if(at<0 && count<LIMIT){
+    at=(int)count++;zero(&catalog[at],sizeof catalog[at]);copy(catalog[at].key,keys[i],32);
+   }else if(at<0 && count==LIMIT){
+    int victim=-1,fallback=-1;
+    for(unsigned j=0;j<LIMIT;j++)if(!pinned[j]){
+     int modified=0;
+     for(unsigned k=0;k<8;k++)if(catalog[j].saved[k]!=0){modified=1;break;}
+     if(!modified){victim=(int)j;break;}
+     if(fallback<0)fallback=(int)j;
+    }
+    if(victim<0)victim=fallback;
+    if(victim>=0){
+     at=victim;
+     zero(&catalog[at],sizeof catalog[at]);
+     copy(catalog[at].key,keys[i],32);
+    }
+   }
+   if(at>=0){
+    slots[i]=(uint16_t)at;
+    pinned[at]=1;
+    slot_preset_mask[i]=set->look[i].tune_mask;
+    copy(slot_preset[i],set->look[i].tune_preset,8);
+   }
+  }
  }
  STORE(&ready,1);return (int)LOAD(&status);
 }
 int r5_tune_seed(unsigned n,const int32_t values[8]){
  struct entry *r=lookup(n);if(!r || !values)return -1;if(LOAD(&r->seeded))return 0;
  for(unsigned i=0;i<8;i++)if(!valid(i,values[i]))return -1;
- for(unsigned i=0;i<8;i++)r->initial[i]=(int8_t)values[i];zero(r->saved,8);zero(r->work,8);STORE(&r->revision,2);STORE(&r->seeded,1);return 0;
+ for(unsigned i=0;i<8;i++){
+  int base=(slot_preset_mask[n-1]&(1u<<i))?slot_preset[n-1][i]:values[i];
+  r->initial[i]=(int8_t)(valid(i,base)?base:values[i]);
+ }
+ zero(r->saved,8);zero(r->work,8);STORE(&r->revision,2);STORE(&r->seeded,1);return 0;
 }
 int r5_tune_value(unsigned n,unsigned p,int *out){struct entry *r=lookup(n);if(!r || !LOAD(&r->seeded) || p>=8 || !out)return -1;*out=effective(p,LOAD(&r->initial[p]),LOAD(&r->work[p]));return 0;}
 int r5_tune_offset(unsigned n,unsigned p,int *out){struct entry *r=lookup(n);if(!r || !LOAD(&r->seeded) || p>=8 || !out)return -1;*out=LOAD(&r->work[p]);return 0;}
@@ -181,7 +237,8 @@ unsigned r5_tune_slot_full(unsigned n){
         count==LIMIT && slots[n-1]>=count;
 }
 int r5_tune_prepare(unsigned n,int rollback){
- struct entry *r=lookup(n);int8_t values[8];uint8_t key[32];unsigned enabled=0;
+ struct entry *r=lookup(n);int8_t values[8],preset[8];uint8_t key[32];unsigned enabled=0,pmask=0;
+ zero(preset,8);
  if(n && LOAD(&status))return -1;
  if(r && LOAD(&r->seeded)){
   unsigned valid_snapshot=0;
@@ -192,8 +249,11 @@ int r5_tune_prepare(unsigned n,int rollback){
    if(LOAD(&r->revision)==seq){valid_snapshot=1;break;}
   }
   if(!valid_snapshot)return -1;enabled=1;
+  pmask=slot_preset_mask[n-1];copy(preset,slot_preset[n-1],8);
  }
  unsigned next=__atomic_fetch_add(&wire_seq,1,__ATOMIC_ACQ_REL)+2;STORE(&wire_enabled,enabled);
+ STORE(&wire_preset_mask,pmask);
+ for(unsigned i=0;i<8;i++)STORE(&wire_preset[i],preset[i]);
  if(enabled){for(unsigned i=0;i<32;i++)STORE(&wire_key[i],key[i]);for(unsigned i=0;i<8;i++)STORE(&wire_values[i],values[i]);}
  STORE(&wire_receipt,(uint64_t)next<<32);STORE(&wire_capture,(uint64_t)next<<32);__atomic_fetch_add(&wire_seq,1,__ATOMIC_RELEASE);return 0;
 }
@@ -272,14 +332,19 @@ unsigned r5_tune_observe425(const uint8_t *packet,size_t n,unsigned *generation)
  *generation=sequence;return mask;
 }
 int r5_tune_overlay(uint8_t *packet,size_t n){
- int8_t values[8],native[8],actual[8];unsigned enabled=0,good=0,sequence=LOAD(&wire_seq);
+ int8_t values[8],native[8],actual[8],preset[8];unsigned enabled=0,good=0,sequence=LOAD(&wire_seq),pmask=0;
  good=shared_snapshot(&wire_seq,&wire_enabled,wire_key,wire_values,&enabled,0,values);
+ pmask=LOAD(&wire_preset_mask);
+ for(unsigned i=0;i<8;i++)preset[i]=LOAD(&wire_preset[i]);
  if(!good || sequence!=LOAD(&wire_seq)){r5_tune_sent425(sequence,0,-1);return -1;}if(!enabled)return 0;
  unsigned mask=packet_mask(packet,n);if(!mask)goto bad;
  for(unsigned i=0;i<8;i++)if(mask&(1u<<i)){
-  unsigned at=n==12?8:wire_offsets[i]+8;native[i]=(int8_t)packet[at];
-  if(!valid(i,native[i]))goto bad;
-  actual[i]=(int8_t)effective(i,native[i],values[i]);
+  unsigned at=n==12?8:wire_offsets[i]+8;int src=(int8_t)packet[at];
+  if(!valid(i,src))goto bad;
+  int base=(pmask&(1u<<i))?preset[i]:src;
+  if(!valid(i,base))goto bad;
+  native[i]=(int8_t)base;
+  actual[i]=(int8_t)effective(i,base,values[i]);
  }
  if(sequence!=LOAD(&wire_seq))goto bad;
  for(unsigned i=0;i<8;i++)if(mask&(1u<<i)){

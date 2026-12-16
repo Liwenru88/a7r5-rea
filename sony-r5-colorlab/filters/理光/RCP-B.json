@@ -1,26 +1,52 @@
 {
-  "schema": "r5-filter-description/1",
-  "id": "RCrossProcessing-Blue",
-  "name": "Ricoh Cross Processing Blue",
-  "short_name": "RCP-B",
-  "series": "理光",
-  "description": "",
-  "updated": "2026-11-23",
-  "sha256": "875f5878486222aa6183a994fe70f2280d6c8c3a086f91285634a9fb68ab101c",
-  "camera_tested": false,
-  "type": "digital",
-  "training_error": {
-    "status": "available",
-    "metric": "ΔE00",
-    "mean": 1.7141895316761926,
-    "p95": 4.267799693313028,
-    "maximum": 13.141391669631718,
-    "samples": 17343,
-    "split": "test",
-    "protocol": "v45-workbench-test-17343",
-    "label": "v4.5 训练台测试集",
-    "operator_sha256": "1d74680defab8ceb9dfe92b39bb5e16cbcd0e73abbe62e9fd1126d980557b195",
-    "source": "cpu_recompute_float_srgb",
-    "note": "最终整数参数及网格，按该任务记录的算子评测。"
+ "schema": "r5-filter-description/1",
+ "id": "RCP-B",
+ "name": "Ricoh Cross Processing Blue",
+ "short_name": "RCP-B",
+ "series": "理光",
+ "description": "v5 三色温版本：3548K / 5419K / 6504K；保留日光主锚并加入暖光与高色温外推约束。",
+ "updated": "2026-12-14",
+ "sha256": "50176ac74cc21271b1ff55d8c9944db0fa3566db0da58d76ff09b246ccbec016",
+ "camera_tested": false,
+ "order": 0,
+ "type": "digital",
+ "training_error": {
+  "status": "available",
+  "metric": "ΔE00",
+  "mean": 1.560173919384598,
+  "p95": 3.3545236652873927,
+  "maximum": 7.683761851526189,
+  "samples": 18006,
+  "split": "test",
+  "protocol": "v5-chart-3cct-center5-20261214",
+  "label": "v5 三色温色卡 · 5419K 主锚独立测试",
+  "dataset_id": "v5-sony100mp-a1_5419k-center5-20261211",
+  "operator_sha256": "cc6579ebb3c5822417354a662ebbcc3958bf2b896984ae59945bed0488e3f2b3",
+  "by_illuminant": {
+   "B_3548K": {
+    "kelvin": 3548,
+    "samples": 18040,
+    "mean": 1.6125855553799822,
+    "p95": 3.502706451816762,
+    "p99": 4.568950229653176,
+    "maximum": 10.03131857080541
+   },
+   "A1_5419K": {
+    "kelvin": 5419,
+    "samples": 18006,
+    "mean": 1.560173919384598,
+    "p95": 3.3545236652873927,
+    "p99": 4.260410500121454,
+    "maximum": 7.683761851526189
+   },
+   "High_6504K": {
+    "kelvin": 6504,
+    "samples": 18042,
+    "mean": 1.5928448533485327,
+    "p95": 3.4581190463540485,
+    "p99": 4.382124764053906,
+    "maximum": 7.12322550872175
+   }
   }
+ }
 }

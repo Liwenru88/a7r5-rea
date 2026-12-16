@@ -904,10 +904,17 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/filter-library/pack':
                 fmt = (body.get('format') or 'bin').lower()
                 items = body.get('items') or []
+                req_ver = body.get('format_version')
+                req_hb = body.get('highlight_baseline', 'st')
+                # 默认以 R5CUST6 固定 ST 原厂高光基线打包；显式指定 v4/v5 或关闭高光基线时回退旧格式
+                if req_ver in (4, 5) or req_hb in (None, False, '', 'none', 'off'):
+                    pack_kwargs = dict(highlight_baseline=None, format_version=req_ver)
+                else:
+                    pack_kwargs = dict(highlight_baseline=req_hb, format_version=req_ver or 6)
                 if fmt == 'project':
                     with LOCK:
-                        return self.respond(filter_library.import_bundle_to_project(items, RUNS))
-                payload, config, audit = filter_library.pack_bundle(items)
+                        return self.respond(filter_library.import_bundle_to_project(items, RUNS, **pack_kwargs))
+                payload, config, audit = filter_library.pack_bundle(items, **pack_kwargs)
                 if fmt == 'zip':
                     memory = io.BytesIO()
                     with zipfile.ZipFile(memory, 'w', zipfile.ZIP_DEFLATED) as archive:

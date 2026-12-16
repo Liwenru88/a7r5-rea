@@ -1,26 +1,52 @@
 {
-  "schema": "r5-filter-description/1",
-  "id": "LLLStandard",
-  "name": "LL Standard",
-  "short_name": "LLSTD",
-  "series": "Leica",
-  "description": "",
-  "updated": "2026-11-23",
-  "sha256": "2d87c2b0dfdfd9cd4b4df476a245d4ed25ae5d0ea8db1feaeaea0b32588403ad",
-  "camera_tested": false,
-  "type": "digital",
-  "training_error": {
-    "status": "available",
-    "metric": "ΔE00",
-    "mean": 0.9409686501535901,
-    "p95": 2.322485928844462,
-    "maximum": 6.401246777025282,
-    "samples": 17343,
-    "split": "test",
-    "protocol": "v45-workbench-test-17343",
-    "label": "v4.5 训练台测试集",
-    "operator_sha256": "1d74680defab8ceb9dfe92b39bb5e16cbcd0e73abbe62e9fd1126d980557b195",
-    "source": "cpu_recompute_float_srgb",
-    "note": "最终整数参数及网格，按该任务记录的算子评测。"
+ "schema": "r5-filter-description/1",
+ "id": "LLSTD",
+ "name": "LL Standard",
+ "short_name": "LLSTD",
+ "series": "Leica",
+ "description": "v5 三色温版本：3548K / 5419K / 6504K；保留日光主锚并加入暖光与高色温外推约束。",
+ "updated": "2026-12-14",
+ "sha256": "f82d3e629ce64d52b8b2e55f65d54f54599c96d3e46590e06c69d826b70c3880",
+ "camera_tested": false,
+ "order": 0,
+ "type": "digital",
+ "training_error": {
+  "status": "available",
+  "metric": "ΔE00",
+  "mean": 1.0985573707268914,
+  "p95": 2.8982313874960526,
+  "maximum": 11.609437990055223,
+  "samples": 18006,
+  "split": "test",
+  "protocol": "v5-chart-3cct-center5-20261214",
+  "label": "v5 三色温色卡 · 5419K 主锚独立测试",
+  "dataset_id": "v5-sony100mp-a1_5419k-center5-20261211",
+  "operator_sha256": "cc6579ebb3c5822417354a662ebbcc3958bf2b896984ae59945bed0488e3f2b3",
+  "by_illuminant": {
+   "B_3548K": {
+    "kelvin": 3548,
+    "samples": 18040,
+    "mean": 1.1402947076614491,
+    "p95": 2.972721935566852,
+    "p99": 4.580413029270092,
+    "maximum": 15.368120941714809
+   },
+   "A1_5419K": {
+    "kelvin": 5419,
+    "samples": 18006,
+    "mean": 1.0985573707268914,
+    "p95": 2.8982313874960526,
+    "p99": 4.37553198329193,
+    "maximum": 11.609437990055223
+   },
+   "High_6504K": {
+    "kelvin": 6504,
+    "samples": 18042,
+    "mean": 1.1264308980911808,
+    "p95": 2.9432824233942445,
+    "p99": 4.35234342857563,
+    "maximum": 13.310565888504977
+   }
   }
+ }
 }

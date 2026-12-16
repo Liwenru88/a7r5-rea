@@ -1,4 +1,4 @@
-"""4.31 补丁与树组装离线单元测试。"""
+"""4.34 补丁与树组装离线单元测试。"""
 import importlib.util
 import hashlib
 import json
@@ -51,6 +51,7 @@ class StableBuildTests(unittest.TestCase):
             self.assertIn('bank_unavailable_only(void)', unified_c)
             self.assertIn('(!r5_filter_recovery_required() || bank_unavailable_only())', unified_c)
             self.assertIn('case 0x0200ab65u:return "2.35:1";', unified_c)
+            self.assertNotIn('restricted(', unified_c)
 
             probe_c = (tree / 'a7r5-firmware-features/firmware-runtime/runtime/r5_stage413_probe.c').read_text(encoding='utf-8')
             self.assertIn('now-start>=3000u', probe_c)
@@ -79,8 +80,8 @@ class StableBuildTests(unittest.TestCase):
 
             avcam_views_c = (tree / 'a7r5-firmware-features/photo-aspect-ratios/src/avcam_views.c').read_text(encoding='utf-8')
             self.assertIn('aspect_match_custom_wh(uint32_t w, uint32_t h)', avcam_views_c)
-            self.assertIn('{3120, 1104}, {3120, 1152}, {2608, 2080}', avcam_views_c)
-            self.assertIn('{2432, 2080}, {3120, 1632}, {3120, 1328}', avcam_views_c)
+            self.assertIn('R5_CUSTOM_SIZE_PAIRS', avcam_views_c)
+            self.assertIn('R5_APSC_S_PAIRS', avcam_views_c)
 
             avcam_views_s = (tree / 'a7r5-firmware-features/photo-aspect-ratios/src/avcam_views.S').read_text(encoding='utf-8')
             self.assertIn('mov w3, w21', avcam_views_s)

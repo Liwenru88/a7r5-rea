@@ -81,5 +81,42 @@ class CustomFilter423Tests(unittest.TestCase):
         struct.pack_into('<I', bad, 112, 0);struct.pack_into('<I', bad, 112, zlib.crc32(bad))
         with self.assertRaises(ValueError): core.compiler.unpack(bytes(bad))
 
+    def test_v6_roundtrip_highlight_baselines_and_validation(self):
+        entries = copy.deepcopy(self.entries[:3])
+        entries[0].update(knee_mode=0, ygain0=0, knee_point=0, knee_slope=0, tune_mask=0, tune_preset=[0] * 8)
+        entries[1].update(knee_mode=1, ygain0=0, knee_point=0, knee_slope=0, tune_mask=0, tune_preset=[0] * 8)
+        entries[2].update(
+            knee_mode=2, ygain0=520, knee_point=1800, knee_slope=960,
+            tune_mask=0b10100101, tune_preset=[2, 0, -3, 0, 0, 4, 0, 3],
+        )
+        binary, path, firmware, version = core.compile_config(core.config(entries, version=6))
+        self.assertEqual((firmware, version, len(binary)), ('4.32', 6, 128 + 2476 * 3))
+        self.assertEqual(binary[:8], b'R5CUST6\0')
+        unpacked = core.compiler.unpack(binary)
+        self.assertEqual(unpacked['schema'], 'r5-custom-filter-config/6')
+        self.assertEqual(unpacked['entries'][0]['knee_mode'], 0)
+        self.assertEqual(unpacked['entries'][1]['knee_mode'], 1)
+        self.assertEqual(unpacked['entries'][2]['ygain0'], 520)
+        self.assertEqual(unpacked['entries'][2]['tune_preset'], [2, 0, -3, 0, 0, 4, 0, 3])
+        # 非零尾填充必须被拒绝
+        bad = bytearray(binary)
+        bad[128 + 2465] = 1
+        struct.pack_into('<I', bad, 112, 0)
+        struct.pack_into('<I', bad, 112, zlib.crc32(bad))
+        with self.assertRaises(ValueError):
+            core.compiler.unpack(bytes(bad))
+        # 非法 knee / tune 参数必须被拒绝
+        for bad_ext in [
+            dict(knee_mode=0, ygain0=540, knee_point=0, knee_slope=0),
+            dict(knee_mode=2, ygain0=100, knee_point=2048, knee_slope=928),
+            dict(knee_mode=3, ygain0=0, knee_point=0, knee_slope=0),
+            dict(tune_mask=0b10000000, tune_preset=[0, 0, 0, 0, 0, 0, 0, -1]),
+            dict(tune_mask=0, tune_preset=[1, 0, 0, 0, 0, 0, 0, 0]),
+        ]:
+            e = copy.deepcopy(self.entries[0])
+            e.update(bad_ext)
+            with self.assertRaises(ValueError):
+                core.compiler.pack(core.config([e], version=6))
+
 
 if __name__ == '__main__': unittest.main()

@@ -1,13 +1,16 @@
 {
-  "version": "4.31",
+  "version": "4.34",
   "status": "OFFLINE_AND_DEVICE_VERIFIED",
   "base_version": "4.00",
   "package_generated": true,
   "included_enhancements": [
-    "24 槽自定义滤镜、FL2/FL3 + RAW 12 项、lens-af-compat 与轻量防抖",
+    "24 槽自定义滤镜（R5CUST4 / R5CUST5 / R5CUST6）、FL2/FL3 + RAW 12 项、lens-af-compat 与轻量防抖",
+    "R5CUST6 固定 ST 高光基线、逐槽独立 Knee/YGain（ST/FL/自定义）、AP 8 项空间质感预设自动合成与相对偏移叠加",
     "6 种自定义照片纵横比（17:6、65:24、5:4、7:6、1.91:1、2.35:1），JPEG 与 HEIF（4:2:0 / 4:2:2、单拍与 RAW+HEIF、全画幅 L/M/S 及 APS-C L/M/S）全功能裁切",
-    "unified-look.c 新增 bank_unavailable_only() 隔离判定与冷启动 CP 探测加固（3s 超时 / 8 次重试），确保原厂创意外观与自定义滤镜均稳定可用",
-    "AP 画幅 BSS 状态区扩容至 0x8f13000（state_size=0x3300），与 unified-look BSS 末尾留出 1200 字节安全隔离带"
+    "CP 零堆 Gamma 三点挂载（0x41363c / 0x4138ec / 0x413df0，单代堆 486,352 B）与上游 4.76 实时 3D LUT 接管、视频退出无闪烁及拍照 SRAM 上传失效保护",
+    "实时曝光波形图 V2（waveform-display-v2，适配全部 10 档画幅与横竖屏朝向同步）",
+    "R5TUNE.BIN 满 128 条时自动淘汰非在用旧条目（优先未改动项），彻底消除换装新滤镜后的 [微调已满]",
+    "移除 unified-look.c 视频 / S&Q 模式遗留 restricted() 拦截，支持视频模式直接选用 24 槽自定义滤镜并消除静切视后退回原厂创意外观死锁"
   ],
   "wbi_marker": "WBI3",
   "usr_modified_files": 4,
@@ -16,6 +19,7 @@
   "device_acceptance_verified": true,
   "installability_confirmed": true,
   "known_limitations": [
+    "Phase 3B（r5g_pool / free() / 47 处 owner Hook）因引入异步悬空指针风险且收益有限而暂缓封存；当前 486,352 B 不可变堆零 UAF 风险",
     "如在非本机构建新包后需排查滤镜状态，可使用 scripts/ssh_start/dump_filter_diag.py 只读提取 AP RAM 诊断日志"
   ]
 }

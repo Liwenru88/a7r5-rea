@@ -41,14 +41,15 @@ def gamma_endpoint(value):
     return value
 
 
-def config(entries):
-    return compiler.config(entries)
+def config(entries, version=None):
+    return compiler.config(entries, version)
 
 
 def compile_config(value):
     payload = compiler.pack(value)
     version = compiler.format_version(value)
-    return payload, COMPILER_PATH, 'native24-combined' if version == 5 else '4.23', version
+    firmware = '4.32' if version == 6 else ('native24-combined' if version == 5 else '4.23')
+    return payload, COMPILER_PATH, firmware, version
 
 
 def verified(path, digest):

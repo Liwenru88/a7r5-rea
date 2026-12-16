@@ -1,30 +1,52 @@
 {
-  "schema": "r5-filter-description/1",
-  "id": "KEktachromeE100-B-L",
-  "name": "Elite Kodak EktachromeE100 B (linear)",
-  "short_name": "E100-B-L",
-  "series": "Kodak",
-  "description": "",
-  "updated": "2026-11-23",
-  "sha256": "1b20c2f7f7371270a55da81a146fb4e3b2b5f6fbc734580aeaf1304b2dc123f8",
-  "camera_tested": false,
-  "order": 81,
-  "type": "color-film",
-  "training_error": {
-    "status": "available",
-    "metric": "ΔE00",
-    "mean": 1.2570721140699799,
-    "p95": 2.915863584982288,
-    "maximum": 8.982170586280073,
-    "samples": 17343,
-    "split": "test",
-    "protocol": "v45-workbench-test-17343",
-    "label": "v4.5 训练台测试集",
-    "dataset_id": "v4.5-sony100mp-5300k-sim-center5-20261029",
-    "encoding": "float display sRGB (clip 0..1, no 8-bit quantization) -> D65 Lab -> CIEDE2000",
-    "operator_sha256": "1d74680defab8ceb9dfe92b39bb5e16cbcd0e73abbe62e9fd1126d980557b195",
-    "parameter_sha256": "3c8d868edeb364a397ab98b95a6e3e2b7a26b3aaecdaf6c7ce46819deb2aa438",
-    "source": "cpu_recompute_float_srgb",
-    "note": "最终整数原生参数与打包网格，按该任务记录的算子评测。"
+ "schema": "r5-filter-description/1",
+ "id": "E100-B-L",
+ "name": "Elite Kodak EktachromeE100 B (linear)",
+ "short_name": "E100-B-L",
+ "series": "Kodak",
+ "description": "v5 三色温版本：3548K / 5419K / 6504K；保留日光主锚并加入暖光与高色温外推约束。",
+ "updated": "2026-12-14",
+ "sha256": "7b49ef2ec8e9f38f8bb951bdcc8d130a4f3f361c8e71efb1efbf758c6478bc18",
+ "camera_tested": false,
+ "order": 81,
+ "type": "color-film",
+ "training_error": {
+  "status": "available",
+  "metric": "ΔE00",
+  "mean": 1.6357053357103233,
+  "p95": 3.539789016438873,
+  "maximum": 14.51219292783436,
+  "samples": 18006,
+  "split": "test",
+  "protocol": "v5-chart-3cct-center5-20261214",
+  "label": "v5 三色温色卡 · 5419K 主锚独立测试",
+  "dataset_id": "v5-sony100mp-a1_5419k-center5-20261211",
+  "operator_sha256": "cc6579ebb3c5822417354a662ebbcc3958bf2b896984ae59945bed0488e3f2b3",
+  "by_illuminant": {
+   "B_3548K": {
+    "kelvin": 3548,
+    "samples": 18040,
+    "mean": 1.6825677138711448,
+    "p95": 3.6798972767499825,
+    "p99": 5.704369754253969,
+    "maximum": 12.256691872248169
+   },
+   "A1_5419K": {
+    "kelvin": 5419,
+    "samples": 18006,
+    "mean": 1.6357053357103233,
+    "p95": 3.539789016438873,
+    "p99": 5.426888189904973,
+    "maximum": 14.51219292783436
+   },
+   "High_6504K": {
+    "kelvin": 6504,
+    "samples": 18042,
+    "mean": 1.6434779026265611,
+    "p95": 3.5070726442765903,
+    "p99": 5.217266914645491,
+    "maximum": 14.45694450670449
+   }
   }
+ }
 }

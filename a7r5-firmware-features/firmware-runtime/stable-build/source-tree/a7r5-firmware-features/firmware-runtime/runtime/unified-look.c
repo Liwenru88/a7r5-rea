@@ -72,8 +72,8 @@ static int busy(void){unsigned s=r5_filter_command_state();return s==1 || s==4 |
 static int bank_unavailable_only(void){return r5_filter_command_state()==7 && !r5_filter_selected() && !r5_filter_available_mask();}
 static int parameter_locked(void){return (r5_filter_recovery_required() && !bank_unavailable_only()) || r5_filter_command_state()==6 || r5_filter_factory_reset_needed() || custom() || (factory(mid()) &&
     (flow.active || flow.queued || busy() || r5_filter_selected()));}
-static int restricted(void){return ((unsigned (*)(void))A(0x17ffd84))()==1 || r32(((W (*)(void))A(0x28bfdcc))())!=0;}
-static int allowed(unsigned slot){return slot && slot<=COUNT && !restricted() && (r5_filter_available_mask()&(1u<<(slot-1)));}
+/* 视频 / S&Q 模式与照片模式共用创意外观列表，PP/Log/自动模式互斥由原厂 n12_stock_visible/available(0x85d) 保障。 */
+static int allowed(unsigned slot){return slot && slot<=COUNT && (r5_filter_available_mask()&(1u<<(slot-1)));}
 static unsigned tab_group(unsigned menu){return extra(menu)?1u:0u;}
 static int factory_eligible(unsigned menu){
     return factory(menu) && ((unsigned (*)(unsigned))A(0x1bd5a80))(menu) &&
@@ -191,7 +191,7 @@ static void pump(unsigned live){
     if(!flow.queued)goto done;
     if(flow.active || busy()){n12_last_status=4;goto done;}
     row=flow.next_row;slot=flow.next_slot;
-    if((slot && !allowed(slot)) || (!slot && (!factory(row) || restricted()))){
+    if((slot && !allowed(slot)) || (!slot && !factory(row))){
         flow.queued=0;failed(row,r5_filter_command_sequence());goto done;
     }
     if(!r5_filter_pending() && r5_filter_command_state()==2 && r5_filter_selected()==slot && !r5_tune_changed(slot)){
@@ -586,7 +586,7 @@ void n12_labels(void *view){
     unsigned preserve=status_only && seen_menu==menu && seen_mask==mask && seen_layout==layout;status_only=0;
     /* 事务阶段变化不改变行目录。只保留已校验1c参数块的行数据，几何仍归原体；
      * 原厂脏位、切行、换布局或bank可用位变化均重新执行完整投影。 */
-    if(preserve && extra(menu) && !restricted() && r64((W)view)==A(0x58ca670)){
+    if(preserve && extra(menu) && r64((W)view)==A(0x58ca670)){
         map=r64((W)view+0x48);
         if(map && r32(map+9*16)==0x1c){
             list=r64(map+9*16+8);

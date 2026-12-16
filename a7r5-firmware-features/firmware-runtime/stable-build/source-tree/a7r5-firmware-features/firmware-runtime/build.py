@@ -85,7 +85,6 @@ def build(output, baseline, inputs_directory=None):
             raise RuntimeError(result.stderr + result.stdout)
 
     run(work / 'import/build_ap_image.py', '--output', output / 'upstream-ap')
-    run(work / 'gamma/getter_gates.py')
     run(work / 'cp/build_cp.py')
     audit_path = work / 'import/module_audit.json'
     audit = json.loads(audit_path.read_text())
@@ -111,6 +110,17 @@ def build(output, baseline, inputs_directory=None):
     cp_res = load(HERE / 'aspect/cp_resident.py', 'stable_cp_resident')
     cp_aspect_elf = cp_res.compile_resident_cp(work / 'aspect-cp-431')
     final_cp, record['aspect_CP'] = cp_res.apply_resident_cp(final_cp, cp_aspect_elf, source_sha=patches.digest(final_cp))
+    wfm = load(HERE / 'waveform/patch.py', 'stable_waveform_v2')
+    stock_cp_path = baseline / 'inputs/cpapp-b.bin'
+    stock_ap_path = baseline / 'inputs/appFw.so'
+    final_cp, record['waveform_CP'] = wfm.patch_cp(
+        final_cp,
+        stock_cp_path.read_bytes(),
+        work / 'waveform-cp',
+        aspect_desc=(wfm.CP_ASPECT_DESC_MAGIC_V2, 0x01a39490),
+    )
+    if not record['waveform_CP']['reverse_exact'] or record['waveform_CP']['code_bytes'] > 4096:
+        raise ValueError('波形图 V2 CP 装配审计失败')
     (output / 'cpapp-b.bin').write_bytes(final_cp)
     (output / 'local-ap.json').write_text(json.dumps(ap_local, indent=2) + '\n')
     (output / 'local-cp.json').write_text(json.dumps(cp_local, indent=2) + '\n')
@@ -156,8 +166,15 @@ def build(output, baseline, inputs_directory=None):
     ap_path, unified_receipt = unified.build(final_ap, output / 'unified', audit_path)
     ap_431 = load(HERE / 'aspect/build_ap_431.py', 'stable_aspect_ap')
     ap_aspect_bytes, _, record['aspect_AP'] = ap_431.patch_ap_431(ap_path.read_bytes(), work / 'aspect-ap-431')
+    ap_wfm_bytes, record['waveform_AP'] = wfm.patch_ap(
+        ap_aspect_bytes,
+        stock_ap_path.read_bytes(),
+        work / 'waveform-ap',
+    )
+    if not record['waveform_AP']['reverse_exact']:
+        raise ValueError('波形图 V2 AP 装配审计失败')
     ap_path = output / 'appFw.so'
-    ap_path.write_bytes(ap_aspect_bytes)
+    ap_path.write_bytes(ap_wfm_bytes)
     icons12 = load(FEATURE / 'unified_icons.py', 'native24_old_icons')
     icon_source = replace_exact((FEATURE / 'unified_icons.py').read_text(), 'ADDED=24', 'ADDED=48')
     icon_source = replace_exact(icon_source, 'range(1,13)', 'range(1,25)')

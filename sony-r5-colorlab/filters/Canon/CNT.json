@@ -1,30 +1,52 @@
 {
-  "schema": "r5-filter-description/1",
-  "id": "CNeutral",
-  "name": "Canon Neutral",
-  "short_name": "CNT",
-  "series": "Canon",
-  "description": "",
-  "updated": "2026-11-23",
-  "sha256": "46626edb75cf5c3478c6c7bdd708d917cfadbb062e42608455869ce9c7a04d7c",
-  "camera_tested": false,
-  "order": 21,
-  "type": "digital",
-  "training_error": {
-    "status": "available",
-    "metric": "ΔE00",
-    "mean": 0.8819118653925554,
-    "p95": 2.099892728034155,
-    "maximum": 6.9374878774991675,
-    "samples": 17343,
-    "split": "test",
-    "protocol": "v45-workbench-test-17343",
-    "label": "v4.5 训练台测试集",
-    "dataset_id": "v4.5-sony100mp-5300k-sim-center5-20261029",
-    "encoding": "float display sRGB (clip 0..1, no 8-bit quantization) -> D65 Lab -> CIEDE2000",
-    "operator_sha256": "adcac4c201dd873c7a7f35a79abb4d59986a071443ac65a56208f69cf9c85809",
-    "parameter_sha256": "56ada89a9d39a61e79cdea8a3e7a8e4c9460556a4bbaceecca1ab7a42ee741a3",
-    "source": "cpu_recompute_float_srgb",
-    "note": "最终整数原生参数与打包网格，按该任务记录的算子评测。"
+ "schema": "r5-filter-description/1",
+ "id": "CNT",
+ "name": "Canon Neutral",
+ "short_name": "CNT",
+ "series": "Canon",
+ "description": "v5 三色温版本：3548K / 5419K / 6504K；保留日光主锚并加入暖光与高色温外推约束。",
+ "updated": "2026-12-14",
+ "sha256": "bfc5e93344395cd184c9e48a843e716148c0a02041a4c0dd7e88424423544c3a",
+ "camera_tested": false,
+ "order": 21,
+ "type": "digital",
+ "training_error": {
+  "status": "available",
+  "metric": "ΔE00",
+  "mean": 0.7426762808523194,
+  "p95": 1.7368393502191262,
+  "maximum": 6.93383236688542,
+  "samples": 18006,
+  "split": "test",
+  "protocol": "v5-chart-3cct-center5-20261214",
+  "label": "v5 三色温色卡 · 5419K 主锚独立测试",
+  "dataset_id": "v5-sony100mp-a1_5419k-center5-20261211",
+  "operator_sha256": "cc6579ebb3c5822417354a662ebbcc3958bf2b896984ae59945bed0488e3f2b3",
+  "by_illuminant": {
+   "B_3548K": {
+    "kelvin": 3548,
+    "samples": 18040,
+    "mean": 0.7824569205251726,
+    "p95": 1.8634295868106168,
+    "p99": 3.0742566547549552,
+    "maximum": 6.910645898484395
+   },
+   "A1_5419K": {
+    "kelvin": 5419,
+    "samples": 18006,
+    "mean": 0.7426762808523194,
+    "p95": 1.7368393502191262,
+    "p99": 3.0703370232849405,
+    "maximum": 6.93383236688542
+   },
+   "High_6504K": {
+    "kelvin": 6504,
+    "samples": 18042,
+    "mean": 0.7505503217997302,
+    "p95": 1.7829893615040688,
+    "p99": 2.9605764044542684,
+    "maximum": 6.643893190262778
+   }
   }
+ }
 }

@@ -1,6 +1,6 @@
 """导出原厂网格、绑定的压缩结果或经严格解码的导入BIN。
 
-v4／v5均严格验证配方，网格来源属于网页工程字段，打包前单独校验。
+v4／v5／v6均严格验证配方，网格来源属于网页工程字段，打包前单独校验。
 """
 import copy
 import re
@@ -55,7 +55,7 @@ def imported_entries(source, runs, cache):
 
 def configuration(project):
     if type(project) is not dict:
-        raise ValueError('请选择 v4／v5 自定义滤镜配置')
+        raise ValueError('请选择 v4／v5／v6 自定义滤镜配置')
     value = copy.deepcopy(project)
     value.pop('export_sources', None)
     core.compiler.pack(value)  # Reject all old schemas, flags and fields.

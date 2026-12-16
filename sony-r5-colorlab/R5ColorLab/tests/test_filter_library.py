@@ -70,3 +70,36 @@ def test_import_bundle_to_project_validates(tmp_path):
     validated_cfg, receipts = export_policy423.validate(imported['project'], tmp_path)
     assert len(validated_cfg['entries']) == 15
     assert len(receipts) == 15
+
+
+def test_synced_upstream_filters_and_v6_highlight_baseline(tmp_path):
+    cat = filter_library.catalog()
+    by_key = {item['key']: item for item in cat['filters']}
+    # 验证最新同步的 Other/FC 及全部 GFX100S II / X-E5 双色温富士滤镜均可正常加载
+    for key in ('Canon/CST', 'Other/FC', '富士数码-gfx100s2/NC', '富士数码-xe5/CC-XE5'):
+        assert key in by_key, f'缺少同步滤镜：{key}'
+
+    # 默认固定 ST 高光基线打包 R5CUST6
+    keys = ['Canon/CST', 'Other/FC', '富士数码-gfx100s2/NC', '富士数码-xe5/CC-XE5']
+    payload_st, cfg_st, audit_st = filter_library.pack_bundle(keys, highlight_baseline='st')
+    assert payload_st[:8] == b'R5CUST6\0'
+    assert len(payload_st) == 128 + 2476 * 4
+    assert audit_st['format_version'] == 6
+    assert audit_st['firmware'] == '4.32'
+    assert audit_st['highlight_baseline'] == 'st'
+    unpacked_st = core.compiler.unpack(payload_st)
+    assert all(e['knee_mode'] == 0 and e['ygain0'] == 0 for e in unpacked_st['entries'])
+
+    # FL 高光基线与自定义三元组打包及工程导入校验
+    imported = filter_library.import_bundle_to_project(
+        [
+            {'key': 'Canon/CST'},
+            {'key': 'Other/FC', 'highlight_baseline': 'fl'},
+            {'key': '富士数码-gfx100s2/NC', 'knee_mode': 2, 'ygain0': 540, 'knee_point': 2048, 'knee_slope': 928},
+        ],
+        tmp_path,
+        highlight_baseline='st',
+    )
+    validated_cfg, receipts = export_policy423.validate(imported['project'], tmp_path)
+    assert [e['knee_mode'] for e in validated_cfg['entries']] == [0, 1, 2]
+    assert len(receipts) == 3
