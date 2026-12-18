@@ -1,20 +1,32 @@
-# 稳定版构建资源（当前定版：4.34）
+# 稳定版构建资源（当前版本：4.40 稳定版 / 4.35 纯 P0 恢复包）
 
-仓库统一从官方 4.00 `BODYDATA.DAT` 构建当前稳定版。稳定版的版本号来自 [KNOWN-ISSUES.json](KNOWN-ISSUES.json)，用于构建输出、DAT 容器和验证回执。
+仓库统一从官方 4.00 `BODYDATA.DAT`（及可选官方 A7CR 2.01 `BODYDATA.DAT` 供体）构建最新固件。版本号来自 [KNOWN-ISSUES.json](KNOWN-ISSUES.json)，亦可通过 `--version-override` 指定。
 
 ```sh
-# 默认打包（使用 filters/ 目录内置配置）
-./scripts/build_from_400.sh /path/to/4.00/BODYDATA.DAT -o .local/build-434
+# 1. 构建 4.40 全功能版（P0 四项 + P1 A7CR AI Auto 主体识别）
+./scripts/build_from_400.sh \
+  a7r5-firmware-images/官方升级包/BODYDATA.DAT \
+  --a7cr-dat a7r5-firmware-images/官方升级包/A7CR_2.01_BODYDATA.DAT \
+  -o .local/build-440
 
-# 随包附带指定的 24 槽人像/街拍 R5CUST6 滤镜包
-./scripts/build_from_400.sh /path/to/4.00/BODYDATA.DAT --filter-bin .local/r5native-24-portrait-street-v6/R5NATIVE.BIN -o .local/build-434
+# 2. 构建不含 AI Auto / DMM 改动的纯 P0 安全恢复包（4.35）
+./scripts/build_from_400.sh \
+  a7r5-firmware-images/官方升级包/BODYDATA.DAT \
+  --no-auto --version-override 4.35 \
+  -o .local/build-435-rescue
+
+# 3. 随包附带指定的 24 槽 R5CUST6 滤镜包
+./scripts/build_from_400.sh \
+  a7r5-firmware-images/官方升级包/BODYDATA.DAT \
+  --filter-bin /path/to/R5NATIVE.BIN \
+  -o .local/build-440-custom
 ```
 
 | 路径 | 用途 |
 |---|---|
-| `build.py`、`container_package.py` | 编译编排、封包和独立回读（支持 `--filter-bin` 附带外部 `R5NATIVE.BIN`） |
-| `source-tree/` | 当前 `4.34` 稳定版的直接编译输入，包含 Wave 1/2 运行时、波形图 V2、画幅源码及配套编译依赖 |
+| `build.py`、`container_package.py` | 编译编排、多分区封包和独立回读（支持 `--a7cr-dat`、`--no-auto`、`--filter-bin`、`--version-override`） |
+| `source-tree/` | 完整可审计源码树，包含 Wave 1/2 `R5CUST6` 运行时、波形图 V2 + 直方图水平线、6 档画幅与网格裁切、高清图标构建器及 `af_port/` AI Auto 叠加层 |
 | `filters/` | 默认 24 槽配方源码和导出审计，未传 `--filter-bin` 时编译并核对 `R5NATIVE.BIN` |
-| `PACKAGE-README.md`、`KNOWN-ISSUES.json` | 随包说明和 `4.34` 版本状态 |
+| `PACKAGE-README.md`、`KNOWN-ISSUES.json` | 随包说明和版本验证状态 |
 
-后续更新沿用此目录和 `scripts/build_from_400.sh`。调整稳定版版本号时更新 `KNOWN-ISSUES.json`，并按实际验收更新随包说明。公共 DAT 工具、原厂输入与本机研究签名材料沿用现有位置。[构建输入说明](../../../docs/build-inputs.md)
+后续更新沿用此目录和 `scripts/build_from_400.sh`。调整版本号时更新 `KNOWN-ISSUES.json`，并按实际验收更新随包说明。[构建输入说明](../../../docs/build-inputs.md)

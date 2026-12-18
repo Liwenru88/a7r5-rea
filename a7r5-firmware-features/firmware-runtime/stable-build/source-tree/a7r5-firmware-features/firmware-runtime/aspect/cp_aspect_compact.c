@@ -28,24 +28,19 @@ typedef struct {
 #define state (*(AspectState *)0x1a394a0u)
 _Static_assert(sizeof(AspectState) <= 512, "CP 比例状态超出 512B 限制");
 
-static const uint16_t RATIOS[6][2] = {
+static const uint8_t RATIOS[6][2] = {
     {17, 6}, {65, 24}, {5, 4}, {7, 6}, {191, 100}, {47, 20}
 };
 
 static inline uint32_t r32(uintptr_t addr) { return *(const volatile uint32_t *)addr; }
-static inline int custom(uint32_t id) { return id >= 4u && id < 10u; }
+static inline int custom(uint32_t id) { return (id - 4u) < 6u; }
 
-static uint32_t udiv(uint32_t v, uint32_t d) {
-    uint32_t q = 0, r = 0;
-    for (int i = 31; i >= 0; --i) {
-        r = (r << 1) | ((v >> i) & 1u);
-        if (r >= d) { r -= d; q |= 1u << i; }
-    }
-    return q;
+static inline uint32_t udiv(uint32_t v, uint32_t d) {
+    /* Cortex-A Thumb-2 原生硬件 UDIV 指令（需配合 -mhwdiv=thumb），省去 32 步循环体积。 */
+    return v / d;
 }
 
 static int crop_geo(uint32_t id, const R5AspectGeometry *src, int aux, R5AspectGeometry *dst) {
-    if (!custom(id) || !src || !dst) return 0;
     uint32_t sw = src->width, sh = src->height, cw = src->canvas_width, ch = src->canvas_height;
     uint32_t tol = aux ? 16u : 0u;
     if (!sw || !sh || (sw & 1u) || (sh & 1u) || (cw & 127u) ||
@@ -90,21 +85,26 @@ static uint32_t task_id(uintptr_t task) {
 }
 
 static int is_jpeg(uintptr_t task) {
-    uint32_t p = r32(task + TASK_PRIMARY), s = r32(task + TASK_SECONDARY);
-    return p == 1 || s == 1 || p == 2 || s == 2;
+    return (r32(task + TASK_PRIMARY) - 1u) <= 1u || (r32(task + TASK_SECONDARY) - 1u) <= 1u;
+}
+
+static __attribute__((noinline)) int crop_wh(uint32_t id, uint16_t w, uint16_t h, R5AspectGeometry *dst) {
+    R5AspectGeometry src = {(uint16_t)((w + 127u) & ~127u), h, w, h, 0, 0};
+    return crop_geo(id, &src, 0, dst);
 }
 
 void r5_cp_select(uintptr_t gfw, uint32_t wire) {
     uint32_t id = wire - 0xe0u + 4u;
     uint32_t active = custom(id) ? id : 0u;
-    uint32_t tok = (__atomic_load_n(&state.selection, __ATOMIC_RELAXED) & ~15u) + 16u;
-    uint32_t aseq = __atomic_load_n(&asp2.seq, __ATOMIC_RELAXED) + 2u;
-    __atomic_store_n(&asp2.seq, aseq | 1u, __ATOMIC_SEQ_CST);
-    __atomic_store_n(&state.selection, tok, __ATOMIC_SEQ_CST);
+    uint32_t *b = (uint32_t *)0x1a39490u;
+    uint32_t tok = (__atomic_load_n(&b[4], __ATOMIC_RELAXED) & ~15u) + 16u;
+    uint32_t aseq = __atomic_load_n(&b[0], __ATOMIC_RELAXED) + 2u;
+    __atomic_store_n(&b[0], aseq | 1u, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&b[4], tok, __ATOMIC_SEQ_CST);
     *(volatile uint32_t *)(gfw + GFW_ASPECT) = active ? 2u : wire;
-    __atomic_store_n(&asp2.id, active, __ATOMIC_RELEASE);
-    __atomic_store_n(&asp2.seq, aseq, __ATOMIC_RELEASE);
-    __atomic_store_n(&state.selection, active ? (tok | active) : tok, __ATOMIC_RELEASE);
+    __atomic_store_n(&b[2], active, __ATOMIC_RELEASE);
+    __atomic_store_n(&b[0], aseq, __ATOMIC_RELEASE);
+    __atomic_store_n(&b[4], active ? (tok | active) : tok, __ATOMIC_RELEASE);
 }
 
 void *r5_cp_snapshot(void *dst, const void *src, uint32_t bytes, uint32_t caller) {
@@ -185,32 +185,31 @@ void r5_cp_thumbnail_clear(uint8_t *dst, uint32_t bytes, uintptr_t task) {
     ((void (*)(void *, uint32_t))0x5f58b0u)(dst, bytes);
     uint32_t id = task_id(task);
     R5AspectGeometry main_g, cropped;
-    if (!custom(id) || !is_jpeg(task) || bytes != 0x20 || (r32(task + 0x3c) & 4u) ||
+    if (!custom(id) || !is_jpeg(task) || bytes != 0x20u || (r32(task + 0x3c) & 4u) ||
         !crop_geo(id, (const R5AspectGeometry *)(task + MAIN_ROI), 0, &main_g))
         return;
     uint16_t *in = (uint16_t *)(dst - 0xbc), *out = (uint16_t *)(dst - 0x34);
-    if (out[4] != 160 || out[5] != 120) return;
+    if (out[4] != 160u || out[5] != 120u) return;
     R5AspectGeometry src = {in[0], in[1], in[4], in[5], in[2], in[3]};
     if (!crop_geo(id, &src, 1, &cropped)) return;
-    uint32_t fw = 160, fh = 120;
-    if (160u * cropped.height <= 120u * cropped.width) fh = udiv(160u * cropped.height, cropped.width);
-    else fw = udiv(120u * cropped.width, cropped.height);
+    uint32_t cw = cropped.width, ch = cropped.height, fw = 160u, fh = 120u;
+    if (160u * ch <= 120u * cw) fh = (160u * ch) / cw;
+    else fw = (120u * cw) / ch;
     fw &= ~3u; fh &= ~1u;
     if (!fw || !fh) return;
     in[2] = cropped.x; in[3] = cropped.y;
-    in[4] = in[8] = cropped.width; in[5] = in[9] = cropped.height;
-    out[6] = (uint16_t)((160u - fw) / 2u); out[7] = (uint16_t)((120u - fh) / 2u);
+    in[4] = in[8] = (uint16_t)cw; in[5] = in[9] = (uint16_t)ch;
+    out[6] = (uint16_t)((160u - fw) >> 1); out[7] = (uint16_t)((120u - fh) >> 1);
     out[8] = (uint16_t)fw; out[9] = (uint16_t)fh;
 }
 
 void r5_cp_notify_jpeg(uint16_t *wh, uintptr_t task, uint32_t fmt) {
     uint32_t id = task_id(task);
-    if (!custom(id) || (fmt != 1 && fmt != 4)) return;
+    R5AspectGeometry res;
     /* 直接基于原生 0x48b9d9 计算的槽位宽高构造 3:2 源几何，避免 HEIF 模式未填充 JPEG MAIN_ROI 导致跳过裁切。 */
-    uint16_t w = wh[0], h = wh[1];
-    R5AspectGeometry src = {(uint16_t)((w + 127u) & ~127u), h, w, h, 0, 0}, res;
-    if (crop_geo(id, &src, 0, &res)) {
-        wh[0] = res.width; wh[1] = res.height;
+    if (custom(id) && (fmt == 1u || fmt == 4u) && crop_wh(id, wh[0], wh[1], &res)) {
+        wh[0] = res.width;
+        wh[1] = res.height;
     }
 }
 
@@ -218,12 +217,11 @@ uint32_t r5_cp_raw_emb(void *pkt, uint8_t *hdr, uintptr_t task) {
     uint32_t res = ((uint32_t (*)(void *, void *, uintptr_t))0xade83du)(pkt, hdr, task);
     uint32_t id = task_id(task);
     const uint16_t *full = (const uint16_t *)(task + 0x234);
-    R5AspectGeometry src = {(uint16_t)((full[0] + 127u) & ~127u), full[1], full[0], full[1], 0, 0}, crop;
-    if (hdr && custom(id) && crop_geo(id, &src, 0, &crop)) {
-        for (int i = 0; i < 4; ++i) {
-            hdr[0x14a2c + i] = (uint8_t)(crop.width >> (8 * i));
-            hdr[0x14a30 + i] = (uint8_t)(crop.height >> (8 * i));
-        }
+    R5AspectGeometry crop;
+    if (hdr && custom(id) && crop_wh(id, full[0], full[1], &crop)) {
+        uint32_t *p = (uint32_t *)(hdr + 0x14a2c);
+        p[0] = crop.width;
+        p[1] = crop.height;
     }
     return res;
 }

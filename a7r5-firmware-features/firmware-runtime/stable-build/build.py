@@ -161,17 +161,47 @@ def main() -> None:
             f'  ./scripts/build_from_400.sh /path/to/4.00/BODYDATA.DAT -o ~/Desktop/a7r5-{version}'
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
+        allow_abbrev=False,
     )
     parser.add_argument('original_pos', nargs='?', type=Path, default=None, help='原厂 4.00 BODYDATA.DAT 路径')
     parser.add_argument('-i', '--original', dest='original_opt', type=Path, default=None, help='原厂 4.00 BODYDATA.DAT 路径')
+    parser.add_argument('--a7cr-dat', type=Path, default=None, help='可选：官方 A7CR 2.01 BODYDATA.DAT 路径（启用 AI Auto 主体识别；默认自动探测官方升级包目录）')
+    parser.add_argument('--no-auto', action='store_true', help='禁用 AI Auto（构建纯 P0 安全恢复包，不修改 DMM/ADAM/default.nab）')
+    parser.add_argument('--version-override', type=str, default=None, help='可选：覆盖写入 BODYDATA.DAT 的显示版本号（如 4.35）')
     parser.add_argument('--filter-bin', type=Path, default=None, help='可选：随包附带的自定义 R5NATIVE.BIN 路径（默认使用 filters/ 编译）')
     parser.add_argument('-o', '--output', type=Path, default=None, help='输出目录（不存在的新路径）')
     parser.add_argument('--keep-work', action='store_true', help='导出到外部目录时保留 .local/ 中间构建目录')
     args = parser.parse_args()
 
+    if args.version_override:
+        release = dict(release)
+        release['version'] = args.version_override
+        version = args.version_override
+
     preflight_check()
     original = resolve_original_path(args.original_pos, args.original_opt)
     pkg_mod = load_module(HERE / 'container_package.py', 'stable_container_package')
+
+    a7cr_donor_dir: Path | None = None
+    if not args.no_auto:
+        candidate_a7cr = (
+            args.a7cr_dat.expanduser().resolve()
+            if args.a7cr_dat is not None
+            else (ROOT / 'a7r5-firmware-images/官方升级包/A7CR_2.01_BODYDATA.DAT')
+        )
+        if candidate_a7cr.is_file():
+            af_mod = load_module(
+                SOURCE_TREE / 'a7r5-firmware-features/firmware-runtime/af_port/af_overlay.py',
+                'stable_af_overlay_donor',
+            )
+            donor_cache = (ROOT / '.local/a7cr-201-donor').resolve()
+            print(f'\n==> 提取并校验 A7CR 2.01 供体缓存: {candidate_a7cr}', flush=True)
+            af_mod.extract_a7cr_donor(candidate_a7cr, donor_cache)
+            a7cr_donor_dir = donor_cache
+        elif args.a7cr_dat is not None:
+            raise FileNotFoundError(f'找不到指定的 A7CR 2.01 官方固件：{candidate_a7cr}')
+        else:
+            print('\n[提示] 未找到默认 A7CR 2.01 BODYDATA.DAT，本次将构建不含 AI Auto 的纯 P0 版本。', flush=True)
     if args.filter_bin is not None:
         filter_path = args.filter_bin.expanduser().resolve()
         if not filter_path.is_file():
@@ -232,20 +262,20 @@ def main() -> None:
         # 3. 双次确定性构建组件
         tree_build_py = tree_dir / 'a7r5-firmware-features/firmware-runtime/build.py'
         for name, target in (('runtime', runtime_dir), ('rebuild', rebuild_dir)):
-            run_step(
-                f'Step 3/4: 构建 {version} 组件 ({name})',
-                [
-                    python_bin,
-                    '-B',
-                    str(tree_build_py),
-                    '--baseline',
-                    str(baseline_dir),
-                    '--inputs',
-                    str(inputs_dir),
-                    '--output',
-                    str(target),
-                ],
-            )
+            cmd = [
+                python_bin,
+                '-B',
+                str(tree_build_py),
+                '--baseline',
+                str(baseline_dir),
+                '--inputs',
+                str(inputs_dir),
+                '--output',
+                str(target),
+            ]
+            if a7cr_donor_dir is not None:
+                cmd.extend(['--a7cr-donor', str(a7cr_donor_dir)])
+            run_step(f'Step 3/4: 构建 {version} 组件 ({name})', cmd)
 
         # 4. 容器封包、RSA 签名与全量回读校验
         print(f'\n==> Step 4/4: 封装 {version} BODYDATA.DAT 并执行全量校验', flush=True)
@@ -257,6 +287,7 @@ def main() -> None:
             stock_nflasha3=stock_nflasha3,
             release=release,
             filter_payload=filter_payload,
+            a7cr_donor_dir=a7cr_donor_dir,
         )
 
         delivery = package_dir / 'delivery'

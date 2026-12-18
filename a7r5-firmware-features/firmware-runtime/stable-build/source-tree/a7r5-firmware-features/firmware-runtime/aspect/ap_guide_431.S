@@ -7,6 +7,7 @@
 .global r5_aspect_stock_cap_b
 .global r5_aspect_stock_draw
 .global r5_aspect_stock_destroy
+.global r5_aspect_grid_crop_call
 
 .macro SAVE_ALL
     sub sp, sp, #0x320
@@ -149,3 +150,13 @@ r5_aspect_stock_draw:
 r5_aspect_stock_destroy:
     stp x29, x30, [sp, #-0x20]!
     b stock_guide_destroy_resume
+
+/* Hook at 0x01841f70 (BL): GridLine::draw 首个网格绘制调用前裁剪 [x19+0x218..0x224] */
+r5_aspect_grid_crop_call:
+    stp x29, x30, [sp, #-0x20]!
+    mov x29, sp
+    stp x0, x1, [sp, #0x10]
+    bl r5_aspect_grid_crop
+    ldp x0, x1, [sp, #0x10]
+    ldp x29, x30, [sp], #0x20
+    b stock_grid_draw_first

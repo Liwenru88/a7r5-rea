@@ -531,3 +531,104 @@ def test_wave2_movie_mode_allows_custom_filters_and_factory_release():
     assert r.selected() == (12, 12, 12)
 
 
+def test_p0_la_ea5_video_af_and_level_on_histogram():
+    """验证 P0.1 LA-EA5 视频 AF 1B 解锁与 P0.2 直方图水平线菜单及 LCD/EVF Hook 机器码行为。"""
+    ap_bytes = candidate[0]
+    # 1. LA-EA5 AP 0x515C7A8: 0x02 -> 0x00
+    assert receipt['lens_AF_AP']['reverse_exact'] is True
+    assert ap_bytes[0x515C7A8] == 0x00
+
+    # 2. 直方图水平线菜单元信息（mkey=0x446 迁入显示选项 0x3a[12]，2 项开关，静态/视频全可见）
+    assert struct.unpack_from('<I', ap_bytes, 0x0586da4c)[0] == 2
+    assert struct.unpack_from('<II', ap_bytes, 0x0586da24) == (0, 0)
+    assert struct.unpack_from('<I', ap_bytes, 0x0504f838)[0] == 0x0446
+
+    # 3. Unicorn 验证 LCD / EVF 直方图电子水平线开关 Hook 与多语言文本
+    ap = AP(candidate[0])
+    wfm_ap_syms = receipt['waveform_AP']['symbols']
+    wfm_ap_bind = receipt['waveform_AP']['bindings']
+
+    ap.write(wfm_ap_bind['wfm2_native_lang_val'], struct.pack('<I', 25))
+    assert ap.string(ap.call(wfm_ap_syms['wfm2_lookup_menu_text'], 4)) == '直方图水平线'
+    ap.write(wfm_ap_bind['wfm2_native_lang_val'], struct.pack('<I', 0))
+    assert ap.string(ap.call(wfm_ap_syms['wfm2_lookup_menu_text'], 4)) == 'Level on Histogram'
+
+    # 构造临时 LCD / EVF 可见性表（默认第 3 字节为 0，表示原厂直方图页隐藏水平仪）
+    tbl = ap.DATA + 0x7e000
+    ap.write(tbl, bytes(128))
+    # 关闭 0x081d (=0)：返回原厂表值 0
+    ap.write(wfm_ap_bind['wfm2_native_081d_val'], struct.pack('<I', 0))
+    assert ap.call(wfm_ap_syms['wfm2_lcd_hist_disp_hook'], tbl, 30) == 0
+    assert ap.call(wfm_ap_syms['wfm2_evf_hist_disp_hook'], tbl, 5) == 0
+    # 开启 0x081d (=1)：水平仪控件 (LCD x1=30, EVF w1=5) 返回 1，其余控件仍返回原厂值 0
+    ap.write(wfm_ap_bind['wfm2_native_081d_val'], struct.pack('<I', 1))
+    assert ap.call(wfm_ap_syms['wfm2_lcd_hist_disp_hook'], tbl, 30) == 1
+    assert ap.call(wfm_ap_syms['wfm2_lcd_hist_disp_hook'], tbl, 25) == 0
+    assert ap.call(wfm_ap_syms['wfm2_evf_hist_disp_hook'], tbl, 5) == 1
+    assert ap.call(wfm_ap_syms['wfm2_evf_hist_disp_hook'], tbl, 4) == 0
+
+
+def test_p0_grid_crop_follows_all_6_custom_aspects_landscape_and_portrait():
+    """验证 P0.3 四种构图网格矩形跟随全部 6 档自定义照片画幅（横/竖屏），且不误伤视频模式。"""
+    ap = AP(candidate[0])
+    aspect_syms = receipt['aspect_AP']['symbols']
+    grid_crop_fn = aspect_syms['r5_aspect_grid_crop']
+    sel_va = receipt['aspect_AP']['selection']
+    slots_va = 0x8f13068
+
+    widget = ap.DATA + 0x7d000
+    rect_va = widget + 0x218
+
+    # 1. 遍历 6 档自定义画幅 × 横屏(0) / 竖屏(1)
+    ratios = ((17, 6), (65, 24), (5, 4), (7, 6), (191, 100), (47, 20))
+    for idx, (num, den) in enumerate(ratios):
+        aspect_id = 4 + idx
+        token = 0x100 | aspect_id
+        ap.write(sel_va, struct.pack('<I', token))
+        # 写入一个有效的静态自定义 guide 槽 (widget!=0, completed==token, custom==1)
+        ap.write(slots_va, struct.pack('<QQIBB2x', widget, 1, token, 0, 1))
+        for portrait in (0, 1):
+            ap.write(widget, bytes(0x240))
+            ap.write(widget + 0x20c, struct.pack('<I', 1))  # 3:2 静态基底
+            ap.write(widget + 0x22c, struct.pack('<I', 1 if portrait else 0))
+            src_w, src_h = (360, 540) if portrait else (600, 400)
+            ap.write(rect_va, struct.pack('<4i', 20, 40, src_w, src_h))
+            ap.call(grid_crop_fn, widget, rect_va)
+            rx, ry, rw, rh = struct.unpack('<4i', ap.read(rect_va, 16))
+            assert rw > 0 and rh > 0
+            # 验证居中对称且宽高比误差 < 2%
+            assert (rx - 20) * 2 + rw == src_w
+            assert (ry - 40) * 2 + rh == src_h
+            target_r = (den / num) if portrait else (num / den)
+            assert abs((rw / rh) - target_r) / target_r < 0.02
+
+        # 2. 视频模式（field +0x20c == 3 表示 16:9）下绝不篡改网格矩形
+        ap.write(widget + 0x20c, struct.pack('<I', 3))
+        ap.write(widget + 0x22c, struct.pack('<I', 0))
+        ap.write(rect_va, struct.pack('<4i', 0, 60, 640, 360))
+        ap.call(grid_crop_fn, widget, rect_va)
+        assert struct.unpack('<4i', ap.read(rect_va, 16)) == (0, 60, 640, 360)
+
+
+def test_p0_p1_cp_layout_early_stack_zero_and_ai_auto_audit():
+    """验证波形图 V2 迁至 0x01af9000、Core 0 早启栈零污染及 AI Auto 叠加层审计（若启用）。"""
+    assert receipt['waveform_CP']['rx_va'] == 0x01af9000
+    assert receipt['waveform_CP']['rw_va'] == 0x01afa000
+    assert receipt['waveform_CP']['loader_va'] == 0x00bef168
+    assert receipt['waveform_CP']['veneers'][0] == '0xbefe74'
+
+    # Core 0 早启栈保护区 [0x00109d5c, 0x00109f28) 必须 100% 全零
+    cp_bytes = cp_raw
+    CP_BASE = 0x00108000
+    assert cp_bytes[0x00109d5c - CP_BASE:0x00109f28 - CP_BASE] == bytes(0x00109f28 - 0x00109d5c)
+
+    if receipt.get('ai_auto_enabled'):
+        assert receipt['af_port_CP']['reverse_exact'] is True
+        assert receipt['af_port_CP']['early_stack_zero_verified'] is True
+        assert receipt['af_port_AP']['reverse_exact'] is True
+        assert struct.unpack_from('<I', cp_bytes, 0x20120)[0] == 0x01af8000
+        assert struct.unpack_from('<I', cp_bytes, 0x2014c)[0] == 0x0090d000
+        assert struct.unpack_from('<I', cp_bytes, 0xae7fe4)[0] == 0x005e3f4c
+
+
+

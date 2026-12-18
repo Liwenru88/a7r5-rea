@@ -80,10 +80,12 @@ class AppendImagePatch(Patch):
             allocated_before = len(self.allocated)
             need = (len(target)+self.bs-1)//self.bs
             extra = need-len(blocks)
-            # 每个新数据块最多携带三个间接块，保守拒绝空间不足，不部分发布。
-            require(extra*4 <= struct.unpack_from('<I', self.data, 1036)[0], '图标追加空闲块不足')
+            # 精确估算所需最多间接块数（每间接块存 bs//4 个指针，再预留 4 块给二级/三级根节点），拒绝空间不足。
+            ptrs_per_blk = self.bs // 4
+            max_indirect = ((extra + ptrs_per_blk - 1) // ptrs_per_blk) + 4 if extra > 0 else 0
+            require(extra + max_indirect <= struct.unpack_from('<I', self.data, 1036)[0], '图标追加空闲块不足')
             sectors = struct.unpack_from('<I', self.data, off+28)[0]
-            require(sectors+extra*4*(self.bs//512) < 1 << 32, 'i_blocks溢出')
+            require(sectors + (extra + max_indirect) * (self.bs // 512) < 1 << 32, 'i_blocks溢出')
             group = (inode-1)//self.fs.inodes_per_group
             while len(blocks) < need:
                 slot = self._pointer_slot(off, pointers, len(blocks), group)

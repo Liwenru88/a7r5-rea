@@ -2,6 +2,7 @@
 import importlib.util
 import hashlib
 import json
+import lzma
 import os
 from pathlib import Path
 import struct
@@ -24,8 +25,18 @@ def components():
     import hashlib
     assert hashlib.sha256(raw).hexdigest() == record['AP_sha256']
     if 'waveform_AP' in record:
-        assert hashlib.sha256(raw).hexdigest() == record['waveform_AP']['target_sha256']
-        assert record['waveform_AP']['source_sha256'] == record['aspect_AP']['target_sha256']
+        cur_sha = record['waveform_AP']['target_sha256']
+        if 'lens_AF_AP' in record:
+            assert record['lens_AF_AP']['source_sha256'] == cur_sha
+            cur_sha = record['lens_AF_AP']['target_sha256']
+        if 'af_port_AP' in record:
+            assert record['af_port_AP']['source_sha256'] == cur_sha
+            cur_sha = record['af_port_AP']['target_sha256']
+        assert hashlib.sha256(raw).hexdigest() == cur_sha
+        if 'grid_crop_hook' not in record['aspect_AP']:
+            assert record['waveform_AP']['source_sha256'] == record['aspect_AP']['target_sha256']
+        elif record['aspect_AP'].get('target_sha256') == record['waveform_AP']['source_sha256']:
+            assert record['waveform_AP']['source_sha256'] == record['aspect_AP']['target_sha256']
         unified_raw = (BUILD / 'unified/appFw.so').read_bytes()
         assert hashlib.sha256(unified_raw).hexdigest() == patch['target_sha256'] == record['aspect_AP']['source_sha256']
     elif 'aspect_AP' in record:
@@ -63,15 +74,38 @@ exec(compile(text, str(helper) + ':24-slot-derived', 'exec'), namespace)
 BaseReplay = namespace['UnifiedReplay']
 
 
+_AI_AUTO_PAYLOAD: bytes | None = None
+if receipt.get('ai_auto_enabled'):
+    _t = json.loads((HERE / 'af_port/recipe/targets.json').read_text(encoding='utf-8'))
+    _l = _t['main']['length']
+    _start, _count, _next = 0x10A440 - 0x108000, 0x167C0, 0x121000 - 0x108000
+    _blob = cp_raw[_start:_start + _count] + cp_raw[_next:_next + _l - _count]
+    _AI_AUTO_PAYLOAD = lzma.decompress(
+        _blob,
+        format=lzma.FORMAT_RAW,
+        filters=[
+            dict(id=lzma.FILTER_ARMTHUMB, start_offset=0),
+            dict(id=lzma.FILTER_LZMA1, dict_size=8 * (1 << 20), lc=2, lp=1, pb=1),
+        ],
+    )
+
+
 class Replay(BaseReplay):
     def __init__(self, files=None, cards=None, native_selector=0):
         self.fail_selection_rename = False
         super().__init__(candidate, cp_raw, files=files, cards=cards, native_selector=native_selector)
-        # 模拟 CP 启动期 0x1086d0 -> wfm2_cp_loader：将 waveform_CP 载荷装载至 0x126000 并清零 0x127000
+        # 模拟 CP 启动期 0x1086d0 -> wfm2_cp_loader：将 waveform_CP 载荷装载至 RX/RW 区域
         if 'waveform_CP' in receipt:
             wfm = receipt['waveform_CP']
             self.cp.write(wfm['rx_va'], self.cp.read(wfm['payload_source_va'], wfm['payload_bytes']))
             self.cp.write(wfm['rw_va'], bytes(0x1000))
+        # 模拟 CP 启动期 0x005e3f48 -> 0x00befe9c：解压 AI Auto LZMA 载荷至 0x01a3b000，映射 0x0260d000..0x026a2000 并运行真实初始化函数
+        if _AI_AUTO_PAYLOAD is not None:
+            self.cp.write(0x01A3B000, _AI_AUTO_PAYLOAD)
+            self.cp.cpu.mem_map(0x02600000, 0x100000)
+            self.cp.call(0x01A81495)
+            self.cp.call(0x01A83C5D)
+            self.cp.call(0x0010A3D5)
 
     @staticmethod
     def storage_names():

@@ -18,8 +18,8 @@ sys.path.insert(0, str(FEATURES / 'firmware-runtime/dependencies/native12-combin
 from patches import BASE, PatchSet, digest, fnv, thumb_b
 
 CODE_VA = 0xbef7b0
-CODE_END = 0xbf0000
-CODE_CAPACITY = CODE_END - CODE_VA  # 2128 bytes
+CODE_END = 0xbefe74  # 严格在波形图 V2 跳板 (0xbefe74..0xbefe9c) 与 Auto ARM 跳板 (0xbefe9c..0xbeffe8) 之前
+CODE_CAPACITY = CODE_END - CODE_VA  # 1732 bytes
 STATE_VA = 0x1a394a0  # 508 bytes -> 0x1a3969c，位于原生已映射 0x1a39000 BSS 页内
 CURVES_DEST_VA = 0x1a39b80  # 1152 bytes -> 0x1a3a000，紧接原有 0x1a3a000 矩阵前
 
@@ -85,6 +85,9 @@ ASSERT(SIZEOF(.aspect) <= {hex(CODE_CAPACITY)}, "resident aspect code exceeds 0x
         '-mthumb',
         '-mhwdiv=thumb',
         '-Oz',
+        '-mllvm', '-enable-machine-outliner=always',
+        '-mllvm', '-machine-outliner-reruns=2',
+        '-mllvm', '-enable-merge-functions',
         '-ffreestanding',
         '-fno-builtin',
         '-fno-stack-protector',
@@ -153,11 +156,16 @@ def apply_resident_cp(raw: bytes, elf_bytes: bytes, *, source_sha: str) -> tuple
         for at in refs:
             patches.put(at, needle, struct.pack('<I', new_va), f'relocate-curve-{hex(old_va)}')
 
-    # 3. 将纵横比常驻代码写入 0xbef7b0..0xbf0000
+    # 3. 将纵横比常驻代码写入 0xbef7b0..0xbefe74，并清零已搬迁退休曲线空隙 [0xbefe74, 0xbeffe8)
+    #    其中 [0xbefe74, 0xbefe9c) 供波形图 V2 5 个 8B 跳板使用，[0xbefe9c, 0xbeffe8) 还原回原厂全零前像供 AI Auto 跳板使用。
     if any(raw[CODE_VA - BASE:0xbefb80 - BASE]):
         raise ValueError('0xbef7b0..0xbefb80 存在非零前像')
+    if CODE_VA + len(code) > CODE_END:
+        raise ValueError(f'常驻纵横比代码超出 {hex(CODE_END)}: {hex(CODE_VA + len(code))}')
     before_region = raw[CODE_VA - BASE:CODE_VA - BASE + len(code)]
     patches.put(CODE_VA - BASE, before_region, code, 'resident-aspect-code')
+    retired_tail_before = raw[0xbefe74 - BASE:0xbeffe8 - BASE]
+    patches.put(0xbefe74 - BASE, retired_tail_before, bytes(len(retired_tail_before)), 'clear-retired-curve-for-wfm2-and-auto')
 
     # 4. 挂接 12 处 CP Hook（全部在 .text 常驻段内，不依赖 [0, 0x128000)）
     for at, before, name in HOOKS:

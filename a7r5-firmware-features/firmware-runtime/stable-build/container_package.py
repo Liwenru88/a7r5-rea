@@ -94,11 +94,11 @@ def inventory(path):
         audit.close()
 
 
-def build_usr_bindings(usr_raw, components_dir):
-    """基于锁定 USR 基线镜像与本次 4.31 编译组件动态生成 4 文件绑定表。"""
+def build_usr_bindings(usr_raw, components_dir, *, extra_files=()):
+    """基于锁定 USR 基线镜像与本次编译组件动态生成文件绑定表。"""
     fs = reader(usr_raw)
     bindings = {}
-    for path in USR_FILES:
+    for path in (*USR_FILES, *extra_files):
         inode = fs.walk(path)
         original = fs.read_inode(inode)
         candidate = (components_dir / Path(path).name).read_bytes()
@@ -106,12 +106,12 @@ def build_usr_bindings(usr_raw, components_dir):
     return bindings
 
 
-def prepare_usr(source, output, out, components_dir, *, source_sha=USR_SHA):
+def prepare_usr(source, output, out, components_dir, *, source_sha=USR_SHA, extra_files=()):
     require(digest(source) == source_sha, 'USR不匹配锁定的基线')
     before_geometry, before = inventory(source)
     raw = source.read_bytes()
-    bindings = build_usr_bindings(raw, components_dir)
-    patch_type = type('CandidatePatch431', (AppendImagePatch,), {'_bindings': bindings})
+    bindings = build_usr_bindings(raw, components_dir, extra_files=extra_files)
+    patch_type = type('CandidatePatch440', (AppendImagePatch,), {'_bindings': bindings})
     patch = patch_type(raw)
     for path in bindings:
         original = patch.fs.read_inode(patch.fs.walk(path))
@@ -159,38 +159,46 @@ def prepare_usr(source, output, out, components_dir, *, source_sha=USR_SHA):
     return report, bindings
 
 
-def prepare_cp(source, output, out, component):
+def prepare_cp(source, output, out, component, *, af_mod=None):
     raw = source.read_bytes()
-    target = bytearray(raw)
-    fs = FatImage(raw)
+    base_raw = af_mod.patch_cp_dmm(raw) if af_mod is not None else raw
+    target = bytearray(base_raw)
+    fs = FatImage(base_raw)
     expected = component.read_bytes()
     component_sha = sha(expected)
     used = fs.patch(target, '/cpapp-b.bin', expected)
     require(FatImage(target).read('/cpapp-b.bin') == expected, 'FAT组件回读不符：cpapp-b.bin')
     cursor = 0
     for start, size in sorted(used):
-        require(target[cursor:start] == raw[cursor:start], 'FAT分区无关字节变化：cpapp-b.bin')
+        require(target[cursor:start] == base_raw[cursor:start], 'FAT分区无关字节变化：cpapp-b.bin')
         cursor = start + size
-    require(target[cursor:] == raw[cursor:], 'FAT分区尾部无关字节变化：cpapp-b.bin')
+    require(target[cursor:] == base_raw[cursor:], 'FAT分区尾部无关字节变化：cpapp-b.bin')
     with output.open('xb') as stream:
         stream.write(target)
+    dmm_sha = sha(FatImage(bytes(target)).read('/dmmcfg.bin'))
     save(
         out / 'CP.json',
         dict(
             status='PASS',
             component_sha256=component_sha,
+            dmmcfg_patched=af_mod is not None,
+            dmmcfg_sha256=dmm_sha,
             source_sha256=sha(raw),
             target_sha256=digest(output),
             unrelated_bytes_exact=True,
         ),
     )
-    return component_sha
+    return component_sha, dmm_sha
 
 
-def prepare_avcam(source_nflasha3, output, out, avcam_component):
+def prepare_avcam(source_nflasha3, output, out, avcam_component, *, af_mod=None, donor_adam=None):
     raw = source_nflasha3.read_bytes()
     content = avcam_component.read_bytes()
     updated, report = replace_avcam(raw, content)
+    adam_report = None
+    if af_mod is not None and donor_adam is not None:
+        updated, adam_report = af_mod.patch_adam_partition(updated, donor_adam)
+        report['adam_patch'] = adam_report
     with output.open('xb') as stream:
         stream.write(updated)
     require(FatImage(updated).read('/av-cam.bin') == content, 'AV-CAM.BIN FAT回读不符')
@@ -201,8 +209,9 @@ def prepare_avcam(source_nflasha3, output, out, avcam_component):
 def verify_dual_build(runtime_dir, rebuild_dir):
     """核对双次确定性构建（runtime 与 rebuild）全部输出组件逐字节一致。"""
     names = ('appFw.so', 'cpapp-b.bin', 'libmpr.so', 'image_00_23_IPSX.uxc', 'image_00_32_IPSX.uxc')
-    if (runtime_dir / 'AV-CAM.BIN').is_file():
-        names = (*names, 'AV-CAM.BIN')
+    for opt in ('AV-CAM.BIN', 'default.nab'):
+        if (runtime_dir / opt).is_file():
+            names = (*names, opt)
     hashes = {}
     for name in names:
         a = digest(runtime_dir / name)
@@ -210,6 +219,44 @@ def verify_dual_build(runtime_dir, rebuild_dir):
         require(a == b, f'双次确定性构建不一致：{name} ({a} != {b})')
         hashes[name] = a
     return hashes
+
+
+def _update_appli_dmm_and_sum(original_tar, patched_dir, evidence_dir, af_mod):
+    """提取并修补 0800_appli/setting/DmmCfg.bin，同时按原厂格式重算 0801_appli_sum/appli.sum。"""
+    import tarfile
+
+    dmm_name = '0800_appli/setting/DmmCfg.bin'
+    sum_name = '0801_appli_sum/appli.sum'
+    with tarfile.open(original_tar, 'r:') as tf:
+        stock_dmm = tf.extractfile(tf.getmember(dmm_name)).read()
+        stock_sum = tf.extractfile(tf.getmember(sum_name)).read()
+    new_dmm = af_mod.patch_ap_dmm(stock_dmm)
+    dmm_crc = f'{zlib.crc32(new_dmm):08x}'.encode('ascii')
+    out_lines = []
+    matched = False
+    for row in stock_sum.splitlines(keepends=True):
+        fields = row.split(b',')
+        if len(fields) >= 11 and fields[0] == b'0' and fields[10].strip() == b'setting/DmmCfg.bin':
+            fields[1] = dmm_crc
+            matched = True
+            row = b','.join(fields)
+        out_lines.append(row)
+    require(matched, 'appli.sum 未找到 setting/DmmCfg.bin 条目')
+    new_sum = b''.join(out_lines)
+    dmm_path = patched_dir / 'DmmCfg.bin'
+    sum_path = evidence_dir / 'appli.sum'
+    dmm_path.write_bytes(new_dmm)
+    sum_path.write_bytes(new_sum)
+    save(
+        evidence_dir / 'AP-DMM.json',
+        dict(
+            status='PASS',
+            source_sha256=sha(stock_dmm),
+            target_sha256=sha(new_dmm),
+            crc32=dmm_crc.decode('ascii'),
+        ),
+    )
+    return {dmm_name: dmm_path, sum_name: sum_path}, sha(new_dmm)
 
 
 def package_stable(
@@ -221,6 +268,7 @@ def package_stable(
     release,
     filter_payload,
     stock_nflasha3=None,
+    a7cr_donor_dir=None,
 ):
     version = release['version']
     require(
@@ -251,6 +299,14 @@ def package_stable(
     for name in ('nflasha15', 'nflasha8', 'nflasha5'):
         require(digest(parent.regular(baseline / 'patched' / name)) == expected_base[name], '上游分区基线漂移')
 
+    af_mod = None
+    donor_adam = None
+    extra_usr = ()
+    if a7cr_donor_dir is not None:
+        af_mod = load(HERE / 'source-tree/a7r5-firmware-features/firmware-runtime/af_port/af_overlay.py', 'stable_af_overlay_pkg')
+        donor_adam = (Path(a7cr_donor_dir) / 'adam_app.bin').read_bytes()
+        extra_usr = ('/data/ai_dict/default/default.nab',)
+
     patched = out / 'patched'
     patched.mkdir()
     usr_report, usr_bindings = prepare_usr(
@@ -258,19 +314,28 @@ def package_stable(
         patched / 'nflasha15',
         evidence,
         runtime_dir,
+        extra_files=extra_usr,
     )
-    cp_sha = prepare_cp(
+    cp_sha, cp_dmm_sha = prepare_cp(
         baseline / 'patched/nflasha8',
         patched / 'nflasha8',
         evidence,
         runtime_dir / 'cpapp-b.bin',
+        af_mod=af_mod,
     )
     shutil.copyfile(baseline / 'patched/nflasha5', patched / 'nflasha5')
 
     partition_names = ['nflasha5', 'nflasha8', 'nflasha15']
     avcam_report = None
     if stock_nflasha3 is not None and (runtime_dir / 'AV-CAM.BIN').is_file():
-        _, avcam_report = prepare_avcam(stock_nflasha3, patched / 'nflasha3', evidence, runtime_dir / 'AV-CAM.BIN')
+        _, avcam_report = prepare_avcam(
+            stock_nflasha3,
+            patched / 'nflasha3',
+            evidence,
+            runtime_dir / 'AV-CAM.BIN',
+            af_mod=af_mod,
+            donor_adam=donor_adam,
+        )
         partition_names.insert(0, 'nflasha3')
 
     templates = load(firmware / 'src/templates/prepare_templates.py', 'native24_431_templates')
@@ -282,6 +347,13 @@ def package_stable(
     for name, path in replacements.items():
         require(path.read_bytes() == Path(base['replacements'][name]).read_bytes(), '参数模板与原基线不符')
     save(evidence / 'templates.json', template_report)
+
+    ap_dmm_sha = None
+    if af_mod is not None:
+        ap_dmm_replacements, ap_dmm_sha = _update_appli_dmm_and_sum(
+            inputs['original_tar'], patched, evidence, af_mod
+        )
+        replacements = {**replacements, **ap_dmm_replacements}
 
     parts = {'0700_part_image/dev/' + n: patched / n for n in partition_names}
     view, final = parent.archive_overlay(
@@ -341,11 +413,19 @@ def package_stable(
         sha(FatImage((readback / 'archive/0700_part_image/dev/nflasha8').read_bytes()).read('/cpapp-b.bin')) == cp_sha,
         'CP最终回读不符',
     )
+    require(
+        sha(FatImage((readback / 'archive/0700_part_image/dev/nflasha8').read_bytes()).read('/dmmcfg.bin')) == cp_dmm_sha,
+        'CP DMM 最终回读不符',
+    )
     if avcam_report is not None:
+        n3_rb = FatImage((readback / 'archive/0700_part_image/dev/nflasha3').read_bytes())
+        require(sha(n3_rb.read('/av-cam.bin')) == component_hashes['AV-CAM.BIN'], 'AV-CAM.BIN 最终回读不符')
+        if 'adam_patch' in avcam_report:
+            require(sha(n3_rb.read('/adam_app.bin')) == avcam_report['adam_patch']['target_sha256'], 'adam_app.bin 最终回读不符')
+    if ap_dmm_sha is not None:
         require(
-            sha(FatImage((readback / 'archive/0700_part_image/dev/nflasha3').read_bytes()).read('/av-cam.bin'))
-            == component_hashes['AV-CAM.BIN'],
-            'AV-CAM.BIN 最终回读不符',
+            sha((readback / 'archive/0800_appli/setting/DmmCfg.bin').read_bytes()) == ap_dmm_sha,
+            'AP DmmCfg.bin 最终回读不符',
         )
 
     _, signed, signature = verify_signature(out / 'BODYDATA.DAT', public.read_bytes())
@@ -399,7 +479,8 @@ def package_stable(
         USR_audit=usr_report,
         AVCAM_audit=avcam_report,
         wbi_marker='WBI3',
-        usr_modified_files=len(USR_FILES),
+        ai_auto_enabled=a7cr_donor_dir is not None,
+        usr_modified_files=len(usr_bindings),
         camera_io=False,
         device_acceptance_verified=False,
         installability_confirmed=False,

@@ -1,25 +1,24 @@
 {
-  "version": "4.34",
-  "status": "OFFLINE_AND_DEVICE_VERIFIED",
+  "version": "4.40",
+  "status": "DEVICE_ACCEPTANCE_VERIFIED",
   "base_version": "4.00",
   "package_generated": true,
   "included_enhancements": [
-    "24 槽自定义滤镜（R5CUST4 / R5CUST5 / R5CUST6）、FL2/FL3 + RAW 12 项、lens-af-compat 与轻量防抖",
-    "R5CUST6 固定 ST 高光基线、逐槽独立 Knee/YGain（ST/FL/自定义）、AP 8 项空间质感预设自动合成与相对偏移叠加",
-    "6 种自定义照片纵横比（17:6、65:24、5:4、7:6、1.91:1、2.35:1），JPEG 与 HEIF（4:2:0 / 4:2:2、单拍与 RAW+HEIF、全画幅 L/M/S 及 APS-C L/M/S）全功能裁切",
-    "CP 零堆 Gamma 三点挂载（0x41363c / 0x4138ec / 0x413df0，单代堆 486,352 B）与上游 4.76 实时 3D LUT 接管、视频退出无闪烁及拍照 SRAM 上传失效保护",
-    "实时曝光波形图 V2（waveform-display-v2，适配全部 10 档画幅与横竖屏朝向同步）",
-    "R5TUNE.BIN 满 128 条时自动淘汰非在用旧条目（优先未改动项），彻底消除换装新滤镜后的 [微调已满]",
-    "移除 unified-look.c 视频 / S&Q 模式遗留 restricted() 拦截，支持视频模式直接选用 24 槽自定义滤镜并消除静切视后退回原厂创意外观死锁"
+    "A7CR 2.01 -> A7R V 4.00 AI Auto 自动主体识别完整移植（含双端 40+40 MiB DMM、CP 69/178/49 MiB 三池、ADAM 1.25 MiB 堆与 default.nab 模型替换，支持 --no-auto 一键构建纯 P0 安全恢复包）",
+    "LA-EA5 A 口转接镜头视频模式 AF 菜单解锁（AP 0x515C7A8 1 字节）+ CP 侧 lens-af-compat",
+    "实时曝光波形图 V2 迁至 0x01af9000..0x01afb000（严格清空 Core 0 早启栈 [0x109d5c, 0x109f28)）+ 新增「显示选项 → 直方图水平线」独立菜单开关（mkey=0x446 / apid=0x081d，静态/视频 LCD+EVF 全覆盖）",
+    "6 种自定义照片纵横比（17:6、65:24、5:4、7:6、1.91:1、2.35:1）全功能 JPEG/HEIF/RAW 裁切（含 APS-C S）+ 四种构图网格（三分线/方格/对角等）横竖屏自动跟随裁切区域",
+    "F01–F24 高清重绘菜单/取景图标 + 18 项原厂数字拼接回放像素图标",
+    "完整保留 4.34 高稳画质基线：24 槽 R5CUST6 固定 ST 高光基线 + 逐槽 Knee/YGain + AP 8 项空间质感预设、CP 零堆 Gamma 三点挂载（486,352 B）+ 4.76 实时 3D LUT 防闪烁、R5TUNE 128 满额自动淘汰与视频/S&Q 全模式滤镜双向切换"
   ],
   "wbi_marker": "WBI3",
-  "usr_modified_files": 4,
+  "usr_modified_files": 5,
   "QEMU_executed": false,
   "camera_io": false,
   "device_acceptance_verified": true,
   "installability_confirmed": true,
   "known_limitations": [
-    "Phase 3B（r5g_pool / free() / 47 处 owner Hook）因引入异步悬空指针风险且收益有限而暂缓封存；当前 486,352 B 不可变堆零 UAF 风险",
-    "如在非本机构建新包后需排查滤镜状态，可使用 scripts/ssh_start/dump_filter_diag.py 只读提取 AP RAM 诊断日志"
+    "4.40 含 A7CR 2.01 AI Auto 跨核内存池重划与早启解压缩叠加层，已完成全离线双次构建、Unicorn 机器码回归、e2fsck -fn、736,841 帧明文回读校验及实机安装全功能验收；仍建议随手留存 4.35 纯 P0 安全恢复包与机内原始备份以备回退",
+    "Phase 3B（r5g_pool / free() / 47 处 owner Hook）继续暂缓封存；当前 486,352 B 不可变堆零 UAF 风险"
   ]
 }

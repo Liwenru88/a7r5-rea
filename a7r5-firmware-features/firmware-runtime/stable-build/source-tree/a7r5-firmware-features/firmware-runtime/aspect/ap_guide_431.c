@@ -275,3 +275,47 @@ void r5_aspect_guide_destroy(void *widget) {
         clear_slot(slot);
     r5_aspect_stock_destroy(widget);
 }
+
+/* 构图网格线（三分线/方格/对角+方格/自定义）跟随全部 6 档自定义照片画幅居中裁切：
+ * 在原生 GridLine::draw (0x1841f70) 调用首个网格绘制函数 0x1841ac4 前，
+ * 将 [widget+0x218..0x224] 有效矩形按与黑边遮罩相同的整数公式缩进。
+ */
+void r5_aspect_grid_crop(void *widget, struct rect *rect) {
+    if (!widget || !rect || rect->width <= 0 || rect->height <= 0)
+        return;
+    uint32_t token = __atomic_load_n(&aspect_selection, __ATOMIC_ACQUIRE);
+    unsigned id = token & 0xffu;
+    if (id - R5_ASPECT_NATIVE_COUNT >= R5_ASPECT_COUNT - R5_ASPECT_NATIVE_COUNT)
+        return;
+    const uint8_t *p = widget;
+    /* 仅在静态照片 3:2 基底 (field +0x20c == 1) 下生效，避免干扰视频 16:9 画面。 */
+    if (*(const uint32_t *)(p + 0x20c) != 1u)
+        return;
+    int active_photo = 0;
+    for (unsigned i = 0; i < 2u * LAYERS; ++i) {
+        if (aspect_guide_slots[i].widget && aspect_guide_slots[i].custom &&
+            aspect_guide_slots[i].completed == token) {
+            active_photo = 1;
+            break;
+        }
+    }
+    if (!active_photo)
+        return;
+    int portrait = ((*(const uint32_t *)(p + 0x22c)) & ~2u) == 1u;
+    struct rect bars[2];
+    if (!compute_mask_bars(id, rect, portrait, bars))
+        return;
+    if (bars[0].height == rect->height) {
+        int32_t t = bars[0].width;
+        if (t > 0 && 2 * t < rect->width) {
+            rect->x += t;
+            rect->width -= 2 * t;
+        }
+    } else if (bars[0].width == rect->width) {
+        int32_t t = bars[0].height;
+        if (t > 0 && 2 * t < rect->height) {
+            rect->y += t;
+            rect->height -= 2 * t;
+        }
+    }
+}

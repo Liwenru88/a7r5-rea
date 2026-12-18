@@ -1,4 +1,4 @@
-"""4.34 补丁与树组装离线单元测试。"""
+"""4.40 补丁与树组装离线单元测试。"""
 import importlib.util
 import hashlib
 import json
@@ -89,8 +89,21 @@ class StableBuildTests(unittest.TestCase):
 
             cp_compact = (tree / 'a7r5-firmware-features/firmware-runtime/aspect/cp_aspect_compact.c').read_text(encoding='utf-8')
             notify_fn = cp_compact.split('void r5_cp_notify_jpeg', 1)[1].split('uint32_t r5_cp_raw_emb', 1)[0]
-            self.assertIn('uint16_t w = wh[0], h = wh[1];', notify_fn)
+            self.assertIn('crop_wh(id, wh[0], wh[1], &res)', notify_fn)
             self.assertNotIn('task + MAIN_ROI', notify_fn)
+
+            ap_guide = (tree / 'a7r5-firmware-features/firmware-runtime/aspect/ap_guide_431.c').read_text(encoding='utf-8')
+            self.assertIn('void r5_aspect_grid_crop(', ap_guide)
+
+            wfm_patch = (tree / 'a7r5-firmware-features/firmware-runtime/waveform/patch.py').read_text(encoding='utf-8')
+            self.assertIn('CP_RX_START = 0x01af9000', wfm_patch)
+            self.assertIn('wfm2_lcd_hist_disp_hook', wfm_patch)
+            self.assertIn('wfm2_evf_hist_disp_hook', wfm_patch)
+
+            af_overlay = (tree / 'a7r5-firmware-features/firmware-runtime/af_port/af_overlay.py').read_text(encoding='utf-8')
+            self.assertIn('AP_LENS_OFFSET = 0x515C7A8', af_overlay)
+            self.assertIn('def patch_cp_auto(', af_overlay)
+            self.assertIn('def patch_ap_auto(', af_overlay)
 
     def test_default_24_slot_filter_bundle_matches_container_package(self):
         packager = _load(HERE / 'container_package.py', 'test_stable_container_package')

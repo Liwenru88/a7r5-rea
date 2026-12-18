@@ -36,7 +36,7 @@ def restore_icons(raw, module):
     return bytes(result)
 
 
-def build(output, baseline, inputs_directory=None):
+def build(output, baseline, inputs_directory=None, a7cr_donor_dir=None):
     checker = load(FEATURE / 'build.py', 'native24_build_checker')
     def owned_inputs():
         return {str(p.relative_to(HERE)): checker.sha(p) for p in sorted(HERE.rglob('*'))
@@ -111,16 +111,25 @@ def build(output, baseline, inputs_directory=None):
     cp_aspect_elf = cp_res.compile_resident_cp(work / 'aspect-cp-431')
     final_cp, record['aspect_CP'] = cp_res.apply_resident_cp(final_cp, cp_aspect_elf, source_sha=patches.digest(final_cp))
     wfm = load(HERE / 'waveform/patch.py', 'stable_waveform_v2')
+    af_mod = load(HERE / 'af_port/af_overlay.py', 'stable_af_overlay')
     stock_cp_path = baseline / 'inputs/cpapp-b.bin'
     stock_ap_path = baseline / 'inputs/appFw.so'
+    stock_cp_bytes = stock_cp_path.read_bytes()
+    stock_ap_bytes = stock_ap_path.read_bytes()
     final_cp, record['waveform_CP'] = wfm.patch_cp(
         final_cp,
-        stock_cp_path.read_bytes(),
+        stock_cp_bytes,
         work / 'waveform-cp',
         aspect_desc=(wfm.CP_ASPECT_DESC_MAGIC_V2, 0x01a39490),
     )
     if not record['waveform_CP']['reverse_exact'] or record['waveform_CP']['code_bytes'] > 4096:
         raise ValueError('波形图 V2 CP 装配审计失败')
+    if a7cr_donor_dir is not None:
+        donor_cp_bytes = (a7cr_donor_dir / 'cpapp-b.bin').read_bytes()
+        stock_n8_bytes = (baseline / 'inputs/nflasha8').read_bytes()
+        final_cp, record['af_port_CP'] = af_mod.patch_cp_auto(
+            final_cp, stock_cp_bytes, stock_n8_bytes, donor_cp_bytes
+        )
     (output / 'cpapp-b.bin').write_bytes(final_cp)
     (output / 'local-ap.json').write_text(json.dumps(ap_local, indent=2) + '\n')
     (output / 'local-cp.json').write_text(json.dumps(cp_local, indent=2) + '\n')
@@ -168,41 +177,38 @@ def build(output, baseline, inputs_directory=None):
     ap_aspect_bytes, _, record['aspect_AP'] = ap_431.patch_ap_431(ap_path.read_bytes(), work / 'aspect-ap-431')
     ap_wfm_bytes, record['waveform_AP'] = wfm.patch_ap(
         ap_aspect_bytes,
-        stock_ap_path.read_bytes(),
+        stock_ap_bytes,
         work / 'waveform-ap',
     )
     if not record['waveform_AP']['reverse_exact']:
         raise ValueError('波形图 V2 AP 装配审计失败')
+    ap_final_bytes, record['lens_AF_AP'] = af_mod.patch_ap_lens_af(ap_wfm_bytes, stock_ap_bytes)
+    if a7cr_donor_dir is not None:
+        donor_ap_bytes = (a7cr_donor_dir / 'appFw.so').read_bytes()
+        ap_final_bytes, record['af_port_AP'] = af_mod.patch_ap_auto(
+            ap_final_bytes, stock_ap_bytes, donor_ap_bytes
+        )
     ap_path = output / 'appFw.so'
-    ap_path.write_bytes(ap_wfm_bytes)
+    ap_path.write_bytes(ap_final_bytes)
     icons12 = load(FEATURE / 'unified_icons.py', 'native24_old_icons')
-    icon_source = replace_exact((FEATURE / 'unified_icons.py').read_text(), 'ADDED=24', 'ADDED=48')
-    icon_source = replace_exact(icon_source, 'range(1,13)', 'range(1,25)')
-    icon_source = replace_exact(icon_source, inspect.getsource(icons12.literal_stream),
-                                inspect.getsource(native_lz77_stream).replace('native_lz77_stream', 'literal_stream'))
-    # 与原厂资源一致，载荷起点四字节对齐；填充不计入压缩流长度。
-    icon_source = replace_exact(icon_source, '        candidate.extend(stream)\n',
-                                '        candidate.extend(stream)\n        candidate.extend(bytes((-len(candidate))%4))\n')
-    icon_source = replace_exact(icon_source, "'selected':selected,'pixel_sha256'",
-                                "'selected':selected,'encoding':'sony-lz77-f0','pixel_sha256'")
-    (tools / 'unified_icons.py').write_text(icon_source)
-    icons24 = load(tools / 'unified_icons.py', 'native24_new_icons')
     icon_reports = {}
     dat_tool_dir = next(p / 'a7r5-dat-tool' for p in HERE.parents if (p / 'a7r5-dat-tool').is_dir())
     if str(dat_tool_dir) not in sys.path:
         sys.path.insert(0, str(dat_tool_dir))
-    aspect_res = load(HERE.parent / 'photo-aspect-ratios/src/build_resources.py', 'release431_aspect_icons')
+    hd_icons = load(HERE / 'aspect/hd_icons.py', 'stable_hd_icons')
     aspect_mpr = load(HERE.parent / 'photo-aspect-ratios/src/build_mpr.py', 'release431_aspect_mpr')
     ext2 = load(FEATURE / 'upstream/firmware/r5/src/lib/ext2read.py', 'native24_stock_resource_reader')
     usr = ext2.Ext2(str((inputs_directory or baseline / 'work/inputs') / 'nflasha15'))
     try:
         for name, expected in icons12.SOURCES.items():
-            original = usr.read_inode(usr.walk(name.removeprefix('usr/')))
+            rel = name.removeprefix('usr/')
+            original = usr.read_inode(usr.walk(rel))
             if patches.digest(original) != expected:
                 raise ValueError('原厂图形资源身份不符：' + name)
-            candidate, proof = icons24.append_icons(original)
-            candidate = aspect_res.icons(candidate)
-            proof['aspect_icons_sha256'] = patches.digest(candidate)
+            bank1_rel = rel.replace('image_00_', 'image_01_')
+            bank1 = usr.read_inode(usr.walk(bank1_rel))
+            orientation = 23 if '_23_' in rel else 32
+            candidate, proof = hd_icons.build_hd_uxc(original, bank1, orientation)
             (output / Path(name).name).write_bytes(candidate)
             icon_reports[name] = proof
         raw_mpr = usr.read_inode(usr.walk('lib/libmpr.so'))
@@ -263,10 +269,16 @@ def build(output, baseline, inputs_directory=None):
         patched_avcam, record['aspect_avcam'] = aspect_avcam.apply_avcam(avcam_src.read_bytes(), avcam_bundle)
         (output / 'AV-CAM.BIN').write_bytes(patched_avcam)
         comp_names.append('AV-CAM.BIN')
+    if a7cr_donor_dir is not None:
+        shutil.copyfile(a7cr_donor_dir / 'default.nab', output / 'default.nab')
+        comp_names.append('default.nab')
+        record['ai_auto_enabled'] = True
+    else:
+        record['ai_auto_enabled'] = False
     record['components'] = {name: {'bytes': (output/name).stat().st_size, 'sha256': checker.sha(output/name)}
                             for name in comp_names}
     (output / 'build.json').write_text(json.dumps(record, indent=2) + '\n')
-    print(json.dumps({key: record[key] for key in ('AP_sha256', 'CP_sha256', 'AP_bss_bytes', 'CP_code_bytes', 'CP_heap_bytes', 'installable')}))
+    print(json.dumps({key: record[key] for key in ('AP_sha256', 'CP_sha256', 'AP_bss_bytes', 'CP_code_bytes', 'CP_heap_bytes', 'ai_auto_enabled', 'installable')}))
     return record
 
 
@@ -275,5 +287,11 @@ if __name__ == '__main__':
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--baseline', type=Path, default=ROOT / '.local/native12-combined-baseline-01')
     parser.add_argument('--inputs', type=Path, help='直接指定含两个已锁定基底文件的目录，优先于--baseline')
+    parser.add_argument('--a7cr-donor', type=Path, default=None, help='可选：已提取的 A7CR 2.01 供体缓存目录（启用 AI Auto 主体识别）')
     args = parser.parse_args()
-    build(args.output.resolve(), args.baseline.resolve(), args.inputs.resolve() if args.inputs else None)
+    build(
+        args.output.resolve(),
+        args.baseline.resolve(),
+        args.inputs.resolve() if args.inputs else None,
+        args.a7cr_donor.resolve() if args.a7cr_donor else None,
+    )
