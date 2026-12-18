@@ -10,6 +10,7 @@
 - 转存与执行工具：[实施工具包许可证](a7r5-implementation-kit/licenses/)、[执行工具许可证](a7r5-exec/licenses/)。冻结的 Sony-PMCA-RE、PyUSB、PyCryptodome 代码与发行包许可证也保存在各依赖快照中。
 - 信任模块：[第三方说明](a7r5-updater-trust/THIRD_PARTY_NOTICES.md)、[上游许可证](a7r5-updater-trust/reference-LICENSE)、[其他许可证](a7r5-updater-trust/licenses/)。
 - 四项功能：[材料说明](a7r5-firmware-features/materials/NOTICE.txt)；配方不赋予原厂固件或商标的所有权。
+- AI Auto 叠加层：[来源与许可说明](a7r5-firmware-features/firmware-runtime/stable-build/source-tree/a7r5-firmware-features/firmware-runtime/af_port/NOTICE.md)（静态重定位配方取自 `Aestate/A7R5-Toolbox`，PolyForm Noncommercial 1.0.0，不含官方固件、AI 模型或私钥）。
 - QEMU：[固定源码清单](a7r5-qemu/source/qemu/manifest.json)、[许可证目录](a7r5-qemu/source/qemu/licenses/)及源码补丁；原始源码压缩包仅保留本地。
 - 色彩工具：[固定上游来源](sony-r5-colorlab/UPSTREAM_SNAPSHOT.json)、[上游许可说明](sony-r5-colorlab/THIRD_PARTY_NOTICES.md)、[许可证目录](sony-r5-colorlab/licenses/)。R5ColorLab 与 R5GridCalibrator 使用 GNU AGPL v3，其余材料遵循各自许可；本仓库的用途声明不覆盖这些上游授权。
 - Rust 依赖版本保存在 `a7r5-desktop/src-tauri/Cargo.lock`，Python 依赖保存在各 requirements 文件中。最终应用版权汇总由 `a7r5-desktop/scripts/notices.py` 在本地生成。

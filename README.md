@@ -350,7 +350,8 @@ chmod 600 a7r5-dat-tool/keys/research-signing-private.pem
 
 | 参考项目                                                     | 对应模块与参考内容                                           |
 | ------------------------------------------------------------ | ------------------------------------------------------------ |
-| [`Hearts-Ace/sony-a7r5-custom-firmware`](https://github.com/Hearts-Ace/sony-a7r5-custom-firmware) | A7R V 4.00 原生色彩参数、24 槽网格生命周期、FL2/FL3 色彩整合、镜头 AF 能力过滤，以及自定义照片纵横比（AP/CP/`AV-CAM.BIN`/`libmpr.so`）核心参考 |
+| [`Hearts-Ace/sony-a7r5-custom-firmware`](https://github.com/Hearts-Ace/sony-a7r5-custom-firmware) | A7R V 4.00 原生色彩参数、24 槽网格生命周期、FL2/FL3 色彩整合、镜头 AF 能力过滤、自定义照片纵横比（AP/CP/`AV-CAM.BIN`/`libmpr.so`）、实时 3D LUT 接管防闪烁、实时曝光波形图 V2 + 直方图水平线（`mkey=0x446 / apid=0x081d`）、6 档构图网格跟随与 Core 0 早启栈保护策略参考 |
+| [`Aestate/A7R5-Toolbox`](https://github.com/Aestate/A7R5-Toolbox) | A7CR 2.01 → A7R V 4.00 AI Auto 自动主体识别移植规则（`af_port/recipe/`，PolyForm Noncommercial 1.0.0）、LA-EA5 A 口视频 AF 菜单解锁（`0x515C7A8`）、F01–F24 高清图标与 18 项原生字体拼接回放 MP 图标设计参考 |
 | [`Hearts-Ace/sony-r5-colorlab`](https://github.com/Hearts-Ace/sony-r5-colorlab) | `R5ColorLab` 色彩训练工作台、`R5GridCalibrator` 网格标定、24 槽 `R5NATIVE.BIN` 打包与公开滤镜预设库（本仓库额外集成 Apple Silicon Metal/MPS 训练适配） |
 | [`Erlla/sony-a7m4-custom-firmware`](https://github.com/Erlla/sony-a7m4-custom-firmware) | 自定义纵横比 CP 侧逐张任务锁存、HEIF/JPEG 裁切边界与部分相机维护工具思路参考 |
 | [`QAQLeonard/a7c2-fl23-research`](https://github.com/QAQLeonard/a7c2-fl23-research) | FL2 / FL3 创意外观移植与默认六档参数研究（[`materials/upstream-default-six/`](a7r5-firmware-features/materials/NOTICE.txt)） |
