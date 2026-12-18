@@ -53,12 +53,33 @@ def import_bin(service, slots, version):
     return payload, json.loads(raw)['audit']['binary_sha256']
 
 
-@pytest.mark.parametrize('slots,version', [([1, 12], 4), ([1, 12], 5), ([1, 24], 5)])
+def assert_v6_pt_matches(exported_binary, expected_entries):
+    decoded = core.compiler.unpack(exported_binary)
+    assert exported_binary[:8] == b'R5CUST6\0'
+    assert all(e['knee_mode'] == 1 and e['ygain0'] == 0 and e['knee_point'] == 0 and e['knee_slope'] == 0
+               for e in decoded['entries'])
+    assert len(decoded['entries']) == len(expected_entries)
+    for before, after in zip(expected_entries, decoded['entries']):
+        for field in ('number', 'short_name', 'full_name', 'cc1_delta', 'block13', 'gamma_native_129', 'grid_5x9x9'):
+            assert before[field] == after[field]
+
+
+@pytest.mark.parametrize('slots,version', [([1, 12], 4), ([1, 12], 5), ([1, 24], 5), ([1, 24], 6)])
 def test_edit_imported_and_export_without_training(http_server, slots, version):
-    original, digest = import_bin(http_server, slots, version)
+    data = project(slots)
+    data.pop('export_sources')
+    if version == 6:
+        data = core.enforce_v6_baseline(data)
+    else:
+        data['schema'] = core.compiler.SCHEMAS[version]
+    original = core.compiler.pack(data)
+    status, raw = upload(http_server, original)
+    assert status == 200, raw
+    digest = json.loads(raw)['audit']['binary_sha256']
     value = call(http_server, 'create', {'name': '原始配方', 'sha256': digest})
     payload, audit = export(http_server, value)
-    assert payload == original and audit['format_version'] == version
+    assert audit['format_version'] == 6 and audit['highlight_baseline'] == 'pt'
+    assert_v6_pt_matches(payload, data['entries'])
 
     value = open_project(http_server, value)
     edits = copy.deepcopy(value['entries'])
@@ -71,14 +92,14 @@ def test_edit_imported_and_export_without_training(http_server, slots, version):
     working = save(http_server, value, drafts={'1': {'entry': entry, 'source': value['sources']['1']}})
     assert open_project(http_server, value)['drafts']['1']['entry'] == entry
     call(http_server, 'export', ref(working), status=400)
-    assert export(http_server, working, allow_saved=True)[0] == original
+    assert export(http_server, working, allow_saved=True)[0] == payload
 
     working = open_project(http_server, working)
     saved = save(http_server, working, entries=edits, drafts={})
     assert saved['history']['1'][0]['entry'] == value['entries'][0]
     updated, audit = export(http_server, saved)
-    assert updated != original
-    assert core.compiler.unpack(updated)['entries'] == edits
+    assert updated != payload
+    assert_v6_pt_matches(updated, edits)
     assert audit['binary_sha256'] == core.sha(updated)
     assert (server.RUNS / '_bin_imports' / (digest + '.bin')).read_bytes() == original
 
@@ -111,7 +132,7 @@ def test_backup_reopens_in_clean_store_and_rejects_collision(http_server, tmp_pa
         restored = json.loads(raw)
         assert restored['id'] != first['id']
         assert all(restored[k] == saved[k] for k in projects.EDITABLE)
-        assert export(http_server, restored, allow_saved=True)[0] == original
+        assert_v6_pt_matches(export(http_server, restored, allow_saved=True)[0], core.compiler.unpack(original)['entries'])
 
     with pytest.raises(ValueError):
         projects.restore(projects.zip_bytes({'../project.json': b'{}'}))
@@ -145,7 +166,7 @@ def test_export_preview_matches_each_mode_and_original_bin(http_server):
     preview = call(http_server, 'export-preview', ref(current))
     assert preview['draft_slots'] == [24]
     assert preview['saved']['slots'] == [{'number': 1, 'name': '已改名'}]
-    assert preview['saved']['format'] == 4 and preview['with_drafts']['format'] == 5
+    assert preview['saved']['format'] == 6 and preview['with_drafts']['format'] == 6
     assert preview['saved']['differences'][digest] == {'added': [], 'changed': [1], 'removed': [2]}
     assert preview['with_drafts']['differences'][digest] == {'added': [24], 'changed': [1], 'removed': [2]}
     assert open_project(http_server, current) == current
@@ -184,16 +205,18 @@ def test_shared_st_export_preserves_stock_differences_without_editing_project(ht
     binary, audit = export(http_server, value, allow_saved=True, **mode)
     assert audit['endpoint_export']['limited_slots'] == limited
     result = core.compiler.unpack(binary)
-    assert core.compiler.format_version(result) == version
+    assert core.compiler.format_version(result) == 6
     converted, untouched = result['entries']
-    assert untouched == second
+    assert untouched['knee_mode'] == 1
+    for field in ('number', 'short_name', 'full_name', 'cc1_delta', 'block13', 'gamma_native_129', 'grid_5x9x9'):
+        assert untouched[field] == second[field]
     assert [row[7] for row in converted['cc1_delta']] == [197, -154, -197]
     assert [plane[0][0] for plane in converted['block13']] == [8163, 8160, 8191]
     for key in ('number', 'short_name', 'full_name', 'gamma_native_129', 'grid_5x9x9'):
         assert converted[key] == first[key]
     current = open_project(http_server, value)
     assert current['entries'] == value['entries'] and current['drafts'] == value['drafts']
-    assert export(http_server, current, allow_saved=True)[0] == original
+    assert_v6_pt_matches(export(http_server, current, allow_saved=True)[0], recipe['entries'])
 
 
 @pytest.mark.parametrize('slot,version', [(12, 4), (24, 5)])
@@ -225,7 +248,8 @@ def test_median_offset_export_limits_only_secondary_endpoints(http_server, slot,
     assert endpoint_audit['limited_slots'] == limited
     assert len(endpoint_audit['offsets_sha256']) == 64
     decoded = core.compiler.unpack(binary)
-    assert core.compiler.format_version(decoded) == version
+    assert core.compiler.format_version(decoded) == 6
+    assert all(e['knee_mode'] == 1 for e in decoded['entries'])
     normal, converted_edge = decoded['entries']
     assert normal['cc1_delta'][1:] == [[0, 21, -72, -7, 32, -54, 0, -73],
                                        [-34, 55, 1, 0, 53, -106, 0, -102]]
@@ -240,7 +264,7 @@ def test_median_offset_export_limits_only_secondary_endpoints(http_server, slot,
             assert before[field] == after[field]
     current = open_project(http_server, value)
     assert all(current[key] == value[key] for key in projects.EDITABLE)
-    assert export(http_server, current, allow_saved=True)[0] == original
+    assert_v6_pt_matches(export(http_server, current, allow_saved=True)[0], recipe['entries'])
 
 
 def test_compare_slot_rebuilds_edited_gamma_on_measured_samples(http_server):

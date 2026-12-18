@@ -118,5 +118,55 @@ class CustomFilter423Tests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 core.compiler.pack(core.config([e], version=6))
 
+    def test_enforce_v6_pt_baseline_default_and_preserve_tune_preset(self):
+        base = copy.deepcopy(self.entries[:2])
+        base[0]['number'] = 1
+        base[1]['number'] = 24
+        base[1]['tune_mask'] = 0b00000101
+        base[1]['tune_preset'] = [2, 0, -1, 0, 0, 0, 0, 0]
+        v5_cfg = core.compiler.config(
+            [{k: v for k, v in e.items() if k not in core.compiler.V6_EXT_KEYS} for e in base],
+            version=5,
+        )
+        enforced = core.enforce_v6_baseline(v5_cfg)
+        self.assertEqual(core.compiler.format_version(enforced), 6)
+        self.assertEqual([e['knee_mode'] for e in enforced['entries']], [1, 1])
+        # 已有 tune_mask/tune_preset 应被保留
+        with_preset = core.enforce_v6_baseline(core.compiler.config(base, version=6))
+        self.assertEqual(with_preset['entries'][1]['knee_mode'], 1)
+        self.assertEqual(with_preset['entries'][1]['tune_mask'], 0b00000101)
+        self.assertEqual(with_preset['entries'][1]['tune_preset'], [2, 0, -1, 0, 0, 0, 0, 0])
+
+    def test_cli_defaults_to_v6_pt_and_supports_explicit_v5_fallback(self):
+        import json, subprocess, sys, tempfile
+        from pathlib import Path
+        script = Path(core.COMPILER_PATH)
+        cfg = core.compiler.config(copy.deepcopy(self.entries[:2]), version=4)
+        cfg['entries'][1]['number'] = 24
+        cfg['schema'] = core.compiler.SCHEMAS[5]
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            src = td_path / 'in.json'
+            src.write_text(json.dumps(cfg))
+            out_v6 = td_path / 'out_v6.bin'
+            res = subprocess.run([sys.executable, str(script), str(src), '--output', str(out_v6)],
+                                 capture_output=True, text=True, check=True)
+            meta = json.loads(res.stdout)
+            self.assertEqual(meta['version'], 6)
+            unpacked = core.compiler.unpack(out_v6.read_bytes())
+            self.assertEqual([e['knee_mode'] for e in unpacked['entries']], [1, 1])
+
+            out_v5 = td_path / 'out_v5.bin'
+            res_v5 = subprocess.run(
+                [sys.executable, str(script), str(src), '--format', '5', '--highlight-baseline', 'none', '--output', str(out_v5)],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(json.loads(res_v5.stdout)['version'], 5)
+            self.assertEqual(out_v5.read_bytes()[:8], b'R5CUST5\0')
+
+            bad = subprocess.run([sys.executable, str(script), str(src), '--format', '4', '--output', str(td_path / 'bad.bin')],
+                                 capture_output=True, text=True)
+            self.assertNotEqual(bad.returncode, 0)
+
 
 if __name__ == '__main__': unittest.main()

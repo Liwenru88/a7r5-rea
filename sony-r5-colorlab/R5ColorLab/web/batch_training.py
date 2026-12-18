@@ -122,10 +122,11 @@ def run(state,destination,server):
             sources[str(entry['number'])]=dict(kind='compressed',job=item['id'],key=key)
         project=server.core.config(entries);project['export_sources']=sources
         config,receipts=server.export_policy423.validate(project,server.RUNS)
+        config=server.core.enforce_v6_baseline(config)
         payload,_,firmware,version=server.core.compile_config(config)
         (destination/'R5NATIVE.BIN').write_bytes(payload)
-        (destination/'native_config.json').write_bytes(server.dump(project))
-        (destination/'export_audit.json').write_bytes(server.dump(dict(bytes=len(payload),sha256=server.core.sha(payload),grid_sources=receipts,firmware=firmware,format_version=version,color_accuracy_accepted=False,quality_selection=quality)))
+        (destination/'native_config.json').write_bytes(server.dump({**config,'export_sources':sources}))
+        (destination/'export_audit.json').write_bytes(server.dump(dict(bytes=len(payload),sha256=server.core.sha(payload),grid_sources=receipts,firmware=firmware,format_version=version,highlight_baseline=server.core.compiler.DEFAULT_HIGHLIGHT_BASELINE,color_accuracy_accepted=False,quality_selection=quality)))
         state.update(status='done',sha256=server.core.sha(payload),bytes=len(payload))
     except Exception as error:
         state.update(status='error',error=str(error))

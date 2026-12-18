@@ -1,52 +1,52 @@
 {
- "schema": "r5-filter-description/1",
- "id": "NNEUT",
- "name": "Nikon Neutral",
- "short_name": "NNEUT",
- "series": "Nikon",
- "description": "v5 三色温版本：3548K / 5419K / 6504K；保留日光主锚并加入暖光与高色温外推约束。",
- "updated": "2026-12-14",
- "sha256": "0258f8d79dd7a3fc387ecc09741a9ca663fcfc910e553c50bb73cc9b508c3ae0",
- "camera_tested": false,
- "order": 0,
- "type": "digital",
- "training_error": {
-  "status": "available",
-  "metric": "ΔE00",
-  "mean": 0.7631405702020415,
-  "p95": 1.7570253772171538,
-  "maximum": 8.122555417329325,
-  "samples": 18006,
-  "split": "test",
-  "protocol": "v5-chart-3cct-center5-20261214",
-  "label": "v5 三色温色卡 · 5419K 主锚独立测试",
-  "dataset_id": "v5-sony100mp-a1_5419k-center5-20261211",
-  "operator_sha256": "cc6579ebb3c5822417354a662ebbcc3958bf2b896984ae59945bed0488e3f2b3",
-  "by_illuminant": {
-   "B_3548K": {
-    "kelvin": 3548,
-    "samples": 18040,
-    "mean": 0.8067586078512853,
-    "p95": 1.9175839096745246,
-    "p99": 3.681803938932864,
-    "maximum": 7.839059425842865
-   },
-   "A1_5419K": {
-    "kelvin": 5419,
-    "samples": 18006,
+  "schema": "r5-filter-description/1",
+  "id": "NNEUT",
+  "name": "Nikon Neutral",
+  "short_name": "NNEUT",
+  "series": "Nikon",
+  "description": "v5 三色温版本：3548K / 5419K / 6504K；保留日光主锚并加入暖光与高色温外推约束。",
+  "updated": "2026-12-14",
+  "sha256": "3fb16d1961b7e525becda901b8531665b0e29303b114216c45bb40ec9e8d106a",
+  "camera_tested": false,
+  "order": 0,
+  "type": "digital",
+  "training_error": {
+    "status": "available",
+    "metric": "ΔE00",
     "mean": 0.7631405702020415,
     "p95": 1.7570253772171538,
-    "p99": 3.5094973609958617,
-    "maximum": 8.122555417329325
-   },
-   "High_6504K": {
-    "kelvin": 6504,
-    "samples": 18042,
-    "mean": 0.7781409074199973,
-    "p95": 1.7988430986908066,
-    "p99": 3.4644312740793404,
-    "maximum": 7.981609731967949
-   }
+    "maximum": 8.122555417329325,
+    "samples": 18006,
+    "split": "test",
+    "protocol": "v5-chart-3cct-center5-20261214",
+    "label": "v5 三色温色卡 · 5419K 主锚独立测试",
+    "dataset_id": "v5-sony100mp-a1_5419k-center5-20261211",
+    "operator_sha256": "cc6579ebb3c5822417354a662ebbcc3958bf2b896984ae59945bed0488e3f2b3",
+    "by_illuminant": {
+      "B_3548K": {
+        "kelvin": 3548,
+        "samples": 18040,
+        "mean": 0.8067586078512853,
+        "p95": 1.9175839096745246,
+        "p99": 3.681803938932864,
+        "maximum": 7.839059425842865
+      },
+      "A1_5419K": {
+        "kelvin": 5419,
+        "samples": 18006,
+        "mean": 0.7631405702020415,
+        "p95": 1.7570253772171538,
+        "p99": 3.5094973609958617,
+        "maximum": 8.122555417329325
+      },
+      "High_6504K": {
+        "kelvin": 6504,
+        "samples": 18042,
+        "mean": 0.7781409074199973,
+        "p95": 1.7988430986908066,
+        "p99": 3.4644312740793404,
+        "maximum": 7.981609731967949
+      }
+    }
   }
- }
 }

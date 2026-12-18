@@ -1,52 +1,52 @@
 {
- "schema": "r5-filter-description/1",
- "id": "RXP400-B-L",
- "name": "Elite Fuji Provia400X B (linear)",
- "short_name": "RXP400-B-L",
- "series": "Fuji Positive",
- "description": "v5 三色温版本：3548K / 5419K / 6504K；保留日光主锚并加入暖光与高色温外推约束。",
- "updated": "2026-12-14",
- "sha256": "7ac54c079b0635ad553e52733163809ff13e24b7a956db2421f1d6403ef85552",
- "camera_tested": false,
- "order": 60,
- "type": "color-film",
- "training_error": {
-  "status": "available",
-  "metric": "ΔE00",
-  "mean": 2.069465296082915,
-  "p95": 4.3975195845857415,
-  "maximum": 17.38686868004304,
-  "samples": 18006,
-  "split": "test",
-  "protocol": "v5-chart-3cct-center5-20261214",
-  "label": "v5 三色温色卡 · 5419K 主锚独立测试",
-  "dataset_id": "v5-sony100mp-a1_5419k-center5-20261211",
-  "operator_sha256": "cc6579ebb3c5822417354a662ebbcc3958bf2b896984ae59945bed0488e3f2b3",
-  "by_illuminant": {
-   "B_3548K": {
-    "kelvin": 3548,
-    "samples": 18040,
-    "mean": 2.108073821376371,
-    "p95": 4.52968399253205,
-    "p99": 7.358808255419822,
-    "maximum": 16.138538052805465
-   },
-   "A1_5419K": {
-    "kelvin": 5419,
-    "samples": 18006,
+  "schema": "r5-filter-description/1",
+  "id": "RXP400-B-L",
+  "name": "Elite Fuji Provia400X B (linear)",
+  "short_name": "RXP400-B-L",
+  "series": "Fuji Positive",
+  "description": "v5 三色温版本：3548K / 5419K / 6504K；保留日光主锚并加入暖光与高色温外推约束。",
+  "updated": "2026-12-14",
+  "sha256": "55f7f77b3ad6d8c8e5f7a26e1d1b270dce4b6ff5d41290da2c311d69c142e1d5",
+  "camera_tested": false,
+  "order": 60,
+  "type": "color-film",
+  "training_error": {
+    "status": "available",
+    "metric": "ΔE00",
     "mean": 2.069465296082915,
     "p95": 4.3975195845857415,
-    "p99": 7.340058320177751,
-    "maximum": 17.38686868004304
-   },
-   "High_6504K": {
-    "kelvin": 6504,
-    "samples": 18042,
-    "mean": 2.0679926025919007,
-    "p95": 4.2927987479401635,
-    "p99": 7.0746101981263205,
-    "maximum": 17.207777044794227
-   }
+    "maximum": 17.38686868004304,
+    "samples": 18006,
+    "split": "test",
+    "protocol": "v5-chart-3cct-center5-20261214",
+    "label": "v5 三色温色卡 · 5419K 主锚独立测试",
+    "dataset_id": "v5-sony100mp-a1_5419k-center5-20261211",
+    "operator_sha256": "cc6579ebb3c5822417354a662ebbcc3958bf2b896984ae59945bed0488e3f2b3",
+    "by_illuminant": {
+      "B_3548K": {
+        "kelvin": 3548,
+        "samples": 18040,
+        "mean": 2.108073821376371,
+        "p95": 4.52968399253205,
+        "p99": 7.358808255419822,
+        "maximum": 16.138538052805465
+      },
+      "A1_5419K": {
+        "kelvin": 5419,
+        "samples": 18006,
+        "mean": 2.069465296082915,
+        "p95": 4.3975195845857415,
+        "p99": 7.340058320177751,
+        "maximum": 17.38686868004304
+      },
+      "High_6504K": {
+        "kelvin": 6504,
+        "samples": 18042,
+        "mean": 2.0679926025919007,
+        "p95": 4.2927987479401635,
+        "p99": 7.0746101981263205,
+        "maximum": 17.207777044794227
+      }
+    }
   }
- }
 }

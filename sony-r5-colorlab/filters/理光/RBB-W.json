@@ -1,52 +1,52 @@
 {
- "schema": "r5-filter-description/1",
- "id": "RBB-W",
- "name": "Ricoh Bleach Bypass Warm",
- "short_name": "RBB-W",
- "series": "理光",
- "description": "v5 三色温版本：3548K / 5419K / 6504K；保留日光主锚并加入暖光与高色温外推约束。",
- "updated": "2026-12-14",
- "sha256": "c552f9be28e5f69e5af2c9b6a91b7b591686b72bbdd74da4603b6845f4472472",
- "camera_tested": false,
- "order": 0,
- "type": "digital",
- "training_error": {
-  "status": "available",
-  "metric": "ΔE00",
-  "mean": 0.7593476872783526,
-  "p95": 1.610545139423123,
-  "maximum": 6.251397307620908,
-  "samples": 18006,
-  "split": "test",
-  "protocol": "v5-chart-3cct-center5-20261214",
-  "label": "v5 三色温色卡 · 5419K 主锚独立测试",
-  "dataset_id": "v5-sony100mp-a1_5419k-center5-20261211",
-  "operator_sha256": "cc6579ebb3c5822417354a662ebbcc3958bf2b896984ae59945bed0488e3f2b3",
-  "by_illuminant": {
-   "B_3548K": {
-    "kelvin": 3548,
-    "samples": 18040,
-    "mean": 0.774302941503771,
-    "p95": 1.6451979432722263,
-    "p99": 2.5443552899876742,
-    "maximum": 6.852198686886138
-   },
-   "A1_5419K": {
-    "kelvin": 5419,
-    "samples": 18006,
+  "schema": "r5-filter-description/1",
+  "id": "RBB-W",
+  "name": "Ricoh Bleach Bypass Warm",
+  "short_name": "RBB-W",
+  "series": "理光",
+  "description": "v5 三色温版本：3548K / 5419K / 6504K；保留日光主锚并加入暖光与高色温外推约束。",
+  "updated": "2026-12-14",
+  "sha256": "c8d3efa4c81153f418966a7d132edc0b4b7d88e01b8ef26832317b6778e634f5",
+  "camera_tested": false,
+  "order": 0,
+  "type": "digital",
+  "training_error": {
+    "status": "available",
+    "metric": "ΔE00",
     "mean": 0.7593476872783526,
     "p95": 1.610545139423123,
-    "p99": 2.5144575593973633,
-    "maximum": 6.251397307620908
-   },
-   "High_6504K": {
-    "kelvin": 6504,
-    "samples": 18042,
-    "mean": 0.7740464948481885,
-    "p95": 1.6156681788840188,
-    "p99": 2.499090488243823,
-    "maximum": 6.072858704926564
-   }
+    "maximum": 6.251397307620908,
+    "samples": 18006,
+    "split": "test",
+    "protocol": "v5-chart-3cct-center5-20261214",
+    "label": "v5 三色温色卡 · 5419K 主锚独立测试",
+    "dataset_id": "v5-sony100mp-a1_5419k-center5-20261211",
+    "operator_sha256": "cc6579ebb3c5822417354a662ebbcc3958bf2b896984ae59945bed0488e3f2b3",
+    "by_illuminant": {
+      "B_3548K": {
+        "kelvin": 3548,
+        "samples": 18040,
+        "mean": 0.774302941503771,
+        "p95": 1.6451979432722263,
+        "p99": 2.5443552899876742,
+        "maximum": 6.852198686886138
+      },
+      "A1_5419K": {
+        "kelvin": 5419,
+        "samples": 18006,
+        "mean": 0.7593476872783526,
+        "p95": 1.610545139423123,
+        "p99": 2.5144575593973633,
+        "maximum": 6.251397307620908
+      },
+      "High_6504K": {
+        "kelvin": 6504,
+        "samples": 18042,
+        "mean": 0.7740464948481885,
+        "p95": 1.6156681788840188,
+        "p99": 2.499090488243823,
+        "maximum": 6.072858704926564
+      }
+    }
   }
- }
 }

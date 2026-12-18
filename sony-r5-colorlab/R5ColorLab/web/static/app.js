@@ -238,7 +238,8 @@ async function api(path, body) {
   if (!response.ok) { let value; try { value = await response.json(); } catch { value = {error:response.statusText}; } throw Error(value.error || '请求失败'); }
   return response;
 }
-function projectVersion(entries) { return entries.some(e=>e.number>12)?5:libraryVersion; }
+  const hasV6Field=e=>['knee_mode','ygain0','knee_point','knee_slope','tune_mask','tune_preset'].some(k=>k in e);
+  function projectVersion(entries) { return entries.some(hasV6Field)?6:entries.some(e=>e.number>12)?Math.max(5,libraryVersion):libraryVersion; }
 function project(entries = collection) { return {...boot.template,schema:boot.config_schemas[String(projectVersion(entries))],entries:clone(entries)}; }
 function readNames() { draft.short_name=$('shortName').value;draft.full_name=$('lookName').value; }
 function showNames() { $('shortName').value=draft.short_name;$('lookName').value=draft.full_name; }
@@ -315,7 +316,7 @@ function applyImportedProject(value){
   if(!slotPhotoMode())$('photoStatus').textContent='请载入训练任务后再验证照片。';
   for(const canvas of document.querySelectorAll('.palettes canvas,.histograms canvas,.probe-grid canvas,#sector16Cohort canvas'))canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
   for(const metric of document.querySelectorAll('#metrics strong'))metric.textContent='—';
-  collection=clone(value.entries);libraryVersion=value.schema===boot.config_schemas['5']?5:4;
+  collection=clone(value.entries);libraryVersion=value.schema===boot.config_schemas['6']?6:value.schema===boot.config_schemas['5']?5:4;
   collectionSources.clear();for(const entry of collection)collectionSources.set(entry.number,clone(value.export_sources[String(entry.number)]));
   drafts.clear();draftSources.clear();draft=undefined;renderCollection();selectLook(collection[0]?.number||1);
 }
@@ -332,7 +333,7 @@ async function importConfiguration(file,kind){
   try{
     let value,sha256;
     if(kind==='bin'){
-      if(!/\.bin$/i.test(file.name)||file.size<128||file.size>58976)throw Error('请选择128～58976字节的 R5NATIVE.BIN（v4／v5）');
+      if(!/\.bin$/i.test(file.name)||file.size<128||file.size>59552)throw Error('请选择128～59552字节的 R5NATIVE.BIN（v4／v5／v6）');
       const response=await fetch('/api/import-bin',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-R5-Token':boot.token},body:file});
       const result=await response.json();if(!response.ok)throw Error(result.error);value=result.project;sha256=result.audit?.binary_sha256;
     }else{
@@ -351,7 +352,8 @@ async function importConfiguration(file,kind){
       $('workspaceMerge').disabled=!sha256||conflicts.length>0;
       $('importDialog').showModal();return;
     }
-    $('importPreview').textContent=`${file.name} · ${value.schema===boot.config_schemas['5']?'v5／二十四槽':'v4／十二槽'}\n已配置 ${slots.length} 项：${slots.join('、')||'无'}\n其余 ${boot.slot_limit-slots.length} 个槽位为空。\n确认后替换当前页面的整个配置库及草稿；当前 ${collection.length} 项配置、${modifiedSlots().length} 个未保存槽位将被替换。原始 BIN 文件不修改。`;
+    const verLabel=value.schema===boot.config_schemas['6']?'v6／二十四槽':value.schema===boot.config_schemas['5']?'v5／二十四槽':'v4／十二槽';
+    $('importPreview').textContent=`${file.name} · ${verLabel}\n已配置 ${slots.length} 项：${slots.join('、')||'无'}\n其余 ${boot.slot_limit-slots.length} 个槽位为空。\n确认后替换当前页面的整个配置库及草稿；当前 ${collection.length} 项配置、${modifiedSlots().length} 个未保存槽位将被替换。原始 BIN 文件不修改。`;
     pendingImport=value;$('importDialog').showModal();
   }catch(error){toast(error.message);}
   finally{libraryImportBusy=false;$('importBin').disabled=busy||compressionBusy;$('importProject').disabled=busy||compressionBusy;$('fit').disabled=busy||compressionBusy||chartUploading;}
@@ -406,7 +408,7 @@ function renderCollection() {
   if(!collection.length){const p=document.createElement('p');p.className='empty';p.textContent='导出空配置可清空机内自定义滤镜';node.append(p);}
   for(const entry of collection){const row=document.createElement('div');row.className='collection-row';const n=document.createElement('span');n.className='number';n.textContent=entry.number;const info=document.createElement('div'),name=document.createElement('strong'),sub=document.createElement('small');name.textContent=entry.full_name;sub.textContent=`${entry.short_name} · 独立配置 ${entry.number} · 5×9×9 网格`;info.append(name,sub);const edit=document.createElement('button');edit.textContent='编辑';edit.onclick=()=>selectLook(entry.number);const remove=document.createElement('button');remove.textContent='×';remove.setAttribute('aria-label','从导出集移除 '+entry.full_name);remove.onclick=()=>removeConfiguration(entry.number);row.append(n,info,edit,remove);node.append(row);}
   const version=projectVersion(collection);
-  $('exportStatus').textContent=`${collection.length} / ${boot.slot_limit} 项 · v${version} · ${version===5?'需本地24槽固件':'兼容原十二槽格式'} · 完整替换${collection.length?'':'，清空全部自定义滤镜'}`;
+  $('exportStatus').textContent=`${collection.length} / ${boot.slot_limit} 项 · 导出 R5CUST6 (PT 基线) · 完整替换${collection.length?'':'，清空全部自定义滤镜'}`;
   updateSlotStates();
 }
 function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}

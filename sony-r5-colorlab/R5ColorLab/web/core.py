@@ -45,6 +45,11 @@ def config(entries, version=None):
     return compiler.config(entries, version)
 
 
+def enforce_v6_baseline(value, baseline=compiler.DEFAULT_HIGHLIGHT_BASELINE):
+    """校验配方后统一固定高光基线并强制升版为 R5CUST6 (v6)。"""
+    return compiler.enforce_v6_baseline(value, baseline=baseline)
+
+
 def compile_config(value):
     payload = compiler.pack(value)
     version = compiler.format_version(value)

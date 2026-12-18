@@ -70,10 +70,15 @@ def test_http_bootstrap_validate_export_and_reimport(http_server, slots, version
         binary = bundle.read('R5NATIVE.BIN')
         saved = json.loads(bundle.read('native_config.json'))
         audit = json.loads(bundle.read('export_audit.json'))
-    assert saved == cfg
-    assert audit['format_version'] == version
-    assert audit['bytes'] == 128 + len(slots) * 2452
-    assert core.compiler.unpack(binary)['entries'] == cfg['entries']
+    assert binary[:8] == b'R5CUST6\0'
+    assert audit['format_version'] == 6 and audit['highlight_baseline'] == 'pt'
+    assert audit['bytes'] == 128 + len(slots) * 2476
+    unpacked = core.compiler.unpack(binary)['entries']
+    assert saved['entries'] == unpacked and saved['export_sources'] == cfg['export_sources']
+    assert all(e['knee_mode'] == 1 and e['ygain0'] == 0 and e['knee_point'] == 0 and e['knee_slope'] == 0 for e in unpacked)
+    for before, after in zip(cfg['entries'], unpacked):
+        for k in ('number', 'short_name', 'full_name', 'cc1_delta', 'block13', 'gamma_native_129', 'grid_5x9x9'):
+            assert before[k] == after[k]
     assert len(audit['grid_sources']) == len(slots)
     status, raw = request(http_server, 'POST', '/api/validate', saved)
     assert status == 200, raw
@@ -102,10 +107,11 @@ def test_slot24_compression_export_preserves_identity(tmp_path):
         saved = json.loads(bundle.read('native_config.json'))
         audit = json.loads(bundle.read('export_audit.json'))
         binary = bundle.read('R5NATIVE.BIN')
-    assert binary[:8] == b'R5CUST5\0'
-    assert audit['format_version'] == 5
+    assert binary[:8] == b'R5CUST6\0'
+    assert audit['format_version'] == 6 and audit['highlight_baseline'] == 'pt'
     assert list(saved['export_sources']) == ['24']
-    assert core.compiler.unpack(binary)['entries'][0]['number'] == 24
+    unpacked_entry = core.compiler.unpack(binary)['entries'][0]
+    assert unpacked_entry['number'] == 24 and unpacked_entry['knee_mode'] == 1
 
 
 def test_real_native_fit_conversion_uses_slot24_without_color_change(tmp_path):
@@ -168,8 +174,10 @@ def test_full_batch_merges_24_and_never_truncates(tmp_path):
             batch_training.run(state, destination, server)
         assert state['status'] == 'done', state.get('error')
         binary = (destination / 'R5NATIVE.BIN').read_bytes()
-        assert len(binary) == 58976 and binary[:8] == b'R5CUST5\0'
-        assert [e['number'] for e in core.compiler.unpack(binary)['entries']] == list(range(1, 25))
+        assert len(binary) == 59552 and binary[:8] == b'R5CUST6\0'
+        unpacked = core.compiler.unpack(binary)['entries']
+        assert [e['number'] for e in unpacked] == list(range(1, 25))
+        assert all(e['knee_mode'] == 1 for e in unpacked)
 
 
 def test_browser_slot_buttons_format_and_folder_limits():

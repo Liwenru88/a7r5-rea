@@ -36,7 +36,9 @@ TUNE_HI = (9, 9, 9, 9, 9, 9, 5, 9)
 HIGHLIGHT_BASELINES = {
     'st': (0, 0, 0, 0),
     'fl': (1, 0, 0, 0),
+    'pt': (1, 0, 0, 0),
 }
+DEFAULT_HIGHLIGHT_BASELINE = 'pt'
 
 
 def sha(data):
@@ -116,7 +118,7 @@ def tune_preset_valid(mask, preset):
 
 
 def resolve_highlight_baseline(spec):
-    """将高光基线标识（st / fl / 自定义 dict）解析为 (knee_mode, ygain0, knee_point, knee_slope)。"""
+    """将高光基线标识（pt / st / fl / 自定义 dict）解析为 (knee_mode, ygain0, knee_point, knee_slope)。"""
     if isinstance(spec, str):
         key = spec.strip().lower()
         if key in HIGHLIGHT_BASELINES:
@@ -156,6 +158,17 @@ def apply_highlight_baseline(entries, spec):
         item.setdefault('tune_preset', [0] * 8)
         result.append(item)
     return result
+
+
+def enforce_v6_baseline(value, baseline=DEFAULT_HIGHLIGHT_BASELINE):
+    """校验原配置后统一注入固定高光基线，并强制升级为 R5CUST6 (v6) 配方结构。"""
+    pack(value)
+    entries = apply_highlight_baseline(value['entries'], baseline)
+    upgraded = config(entries, version=6)
+    for k in ('model', 'baseline_ap_sha256', 'baseline_cp_sha256'):
+        if value.get(k):
+            upgraded[k] = value[k]
+    return upgraded
 
 
 def config(entries, version=None):
@@ -345,21 +358,28 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('config', type=Path)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--format', choices=('auto', '4', '5', '6'), default='auto',
-                        help='自动选择最小兼容格式；6 输出 R5CUST6；强制v4时拒绝13～24号，不截断')
-    parser.add_argument('--highlight-baseline', choices=('st', 'fl'), default=None,
-                        help='固定所有槽位高光基线并输出 R5CUST6（st=原厂ST基线, fl=FL/FL2/FL3基线）')
+    parser.add_argument('--format', choices=('auto', '4', '5', '6'), default='6',
+                        help='默认输出 R5CUST6；auto 按配置自动判定；强制 v4/v5 需配合 --highlight-baseline none')
+    parser.add_argument('--highlight-baseline', choices=('pt', 'st', 'fl', 'none'), default=None,
+                        help='固定所有槽位高光基线（默认 pt=原厂PT/FL基线，st=原厂ST基线，fl=FL基线，none=不写入扩展字段）')
     args = parser.parse_args()
     value = load(args.config)
     pack(value)
     entries = value['entries']
     target_version = None if args.format == 'auto' else int(args.format)
-    if args.highlight_baseline is not None:
-        if target_version in (4, 5):
+    hb = args.highlight_baseline
+    if target_version in (4, 5):
+        if hb not in (None, 'none'):
             raise ValueError('固定高光基线需要 R5CUST6（不可与 --format 4/5 混用）')
-        entries = apply_highlight_baseline(entries, args.highlight_baseline)
-        target_version = 6
-    value = config(entries, target_version)
+        entries = [{k: v for k, v in e.items() if k not in V6_EXT_KEYS} for e in entries]
+        value = config(entries, target_version)
+    elif hb == 'none':
+        if target_version == 6:
+            entries = apply_highlight_baseline(entries, DEFAULT_HIGHLIGHT_BASELINE)
+        value = config(entries, target_version)
+    else:
+        baseline = DEFAULT_HIGHLIGHT_BASELINE if hb is None else hb
+        value = enforce_v6_baseline(value, baseline=baseline)
     payload = pack(value)
     with args.output.open('xb') as stream:
         stream.write(payload)

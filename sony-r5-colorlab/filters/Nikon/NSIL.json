@@ -1,52 +1,52 @@
 {
- "schema": "r5-filter-description/1",
- "id": "NSIL",
- "name": "Nikon Silence",
- "short_name": "NSIL",
- "series": "Nikon",
- "description": "v5 三色温版本：3548K / 5419K / 6504K；保留日光主锚并加入暖光与高色温外推约束。",
- "updated": "2026-12-14",
- "sha256": "ac099ac97593a67c949bbdaaba031bc7c63cc0859417b83c442a44aeb2a01a28",
- "camera_tested": false,
- "order": 0,
- "type": "digital",
- "training_error": {
-  "status": "available",
-  "metric": "ΔE00",
-  "mean": 0.6321567014796861,
-  "p95": 1.463822792402112,
-  "maximum": 5.180659668538782,
-  "samples": 18006,
-  "split": "test",
-  "protocol": "v5-chart-3cct-center5-20261214",
-  "label": "v5 三色温色卡 · 5419K 主锚独立测试",
-  "dataset_id": "v5-sony100mp-a1_5419k-center5-20261211",
-  "operator_sha256": "cc6579ebb3c5822417354a662ebbcc3958bf2b896984ae59945bed0488e3f2b3",
-  "by_illuminant": {
-   "B_3548K": {
-    "kelvin": 3548,
-    "samples": 18040,
-    "mean": 0.6400502981552759,
-    "p95": 1.4570836152986195,
-    "p99": 2.2638250633234174,
-    "maximum": 6.937411103112619
-   },
-   "A1_5419K": {
-    "kelvin": 5419,
-    "samples": 18006,
+  "schema": "r5-filter-description/1",
+  "id": "NSIL",
+  "name": "Nikon Silence",
+  "short_name": "NSIL",
+  "series": "Nikon",
+  "description": "v5 三色温版本：3548K / 5419K / 6504K；保留日光主锚并加入暖光与高色温外推约束。",
+  "updated": "2026-12-14",
+  "sha256": "6a4189a98dcb9d2aea3b65b7d6408970f9c6c236c53f63549e6764c8010ed08d",
+  "camera_tested": false,
+  "order": 0,
+  "type": "digital",
+  "training_error": {
+    "status": "available",
+    "metric": "ΔE00",
     "mean": 0.6321567014796861,
     "p95": 1.463822792402112,
-    "p99": 2.259605494787368,
-    "maximum": 5.180659668538782
-   },
-   "High_6504K": {
-    "kelvin": 6504,
-    "samples": 18042,
-    "mean": 0.645728086285206,
-    "p95": 1.4801983144370028,
-    "p99": 2.2422406395987804,
-    "maximum": 5.2623445948905525
-   }
+    "maximum": 5.180659668538782,
+    "samples": 18006,
+    "split": "test",
+    "protocol": "v5-chart-3cct-center5-20261214",
+    "label": "v5 三色温色卡 · 5419K 主锚独立测试",
+    "dataset_id": "v5-sony100mp-a1_5419k-center5-20261211",
+    "operator_sha256": "cc6579ebb3c5822417354a662ebbcc3958bf2b896984ae59945bed0488e3f2b3",
+    "by_illuminant": {
+      "B_3548K": {
+        "kelvin": 3548,
+        "samples": 18040,
+        "mean": 0.6400502981552759,
+        "p95": 1.4570836152986195,
+        "p99": 2.2638250633234174,
+        "maximum": 6.937411103112619
+      },
+      "A1_5419K": {
+        "kelvin": 5419,
+        "samples": 18006,
+        "mean": 0.6321567014796861,
+        "p95": 1.463822792402112,
+        "p99": 2.259605494787368,
+        "maximum": 5.180659668538782
+      },
+      "High_6504K": {
+        "kelvin": 6504,
+        "samples": 18042,
+        "mean": 0.645728086285206,
+        "p95": 1.4801983144370028,
+        "p99": 2.2422406395987804,
+        "maximum": 5.2623445948905525
+      }
+    }
   }
- }
 }

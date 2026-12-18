@@ -1,52 +1,52 @@
 {
- "schema": "r5-filter-description/1",
- "id": "P400",
- "name": "Portra400NB",
- "short_name": "P400",
- "series": "Portra",
- "description": "v5 三色温版本：3548K / 5419K / 6504K；保留日光主锚并加入暖光与高色温外推约束。",
- "updated": "2026-12-14",
- "sha256": "b61d1fe08a8de8dc742610dcc7f806329f485801e5dfd7e81781660e73686983",
- "camera_tested": false,
- "order": 13,
- "type": "color-film",
- "training_error": {
-  "status": "available",
-  "metric": "ΔE00",
-  "mean": 1.2896104788237441,
-  "p95": 2.9205310641652598,
-  "maximum": 7.9187537213658,
-  "samples": 18006,
-  "split": "test",
-  "protocol": "v5-chart-3cct-center5-20261214",
-  "label": "v5 三色温色卡 · 5419K 主锚独立测试",
-  "dataset_id": "v5-sony100mp-a1_5419k-center5-20261211",
-  "operator_sha256": "cc6579ebb3c5822417354a662ebbcc3958bf2b896984ae59945bed0488e3f2b3",
-  "by_illuminant": {
-   "B_3548K": {
-    "kelvin": 3548,
-    "samples": 18040,
-    "mean": 1.3539885119192252,
-    "p95": 3.00262450748853,
-    "p99": 4.197929890490343,
-    "maximum": 11.334352945022417
-   },
-   "A1_5419K": {
-    "kelvin": 5419,
-    "samples": 18006,
+  "schema": "r5-filter-description/1",
+  "id": "P400",
+  "name": "Portra400NB",
+  "short_name": "P400",
+  "series": "Portra",
+  "description": "v5 三色温版本：3548K / 5419K / 6504K；保留日光主锚并加入暖光与高色温外推约束。",
+  "updated": "2026-12-14",
+  "sha256": "c301cf12700f658246c53bf49eb3803b83e23cb0d5cdc1ded4e19677eda02c55",
+  "camera_tested": false,
+  "order": 13,
+  "type": "color-film",
+  "training_error": {
+    "status": "available",
+    "metric": "ΔE00",
     "mean": 1.2896104788237441,
     "p95": 2.9205310641652598,
-    "p99": 3.9448474452903435,
-    "maximum": 7.9187537213658
-   },
-   "High_6504K": {
-    "kelvin": 6504,
-    "samples": 18042,
-    "mean": 1.2830063020906364,
-    "p95": 2.8444546260369137,
-    "p99": 3.9138539730970754,
-    "maximum": 8.297646014596621
-   }
+    "maximum": 7.9187537213658,
+    "samples": 18006,
+    "split": "test",
+    "protocol": "v5-chart-3cct-center5-20261214",
+    "label": "v5 三色温色卡 · 5419K 主锚独立测试",
+    "dataset_id": "v5-sony100mp-a1_5419k-center5-20261211",
+    "operator_sha256": "cc6579ebb3c5822417354a662ebbcc3958bf2b896984ae59945bed0488e3f2b3",
+    "by_illuminant": {
+      "B_3548K": {
+        "kelvin": 3548,
+        "samples": 18040,
+        "mean": 1.3539885119192252,
+        "p95": 3.00262450748853,
+        "p99": 4.197929890490343,
+        "maximum": 11.334352945022417
+      },
+      "A1_5419K": {
+        "kelvin": 5419,
+        "samples": 18006,
+        "mean": 1.2896104788237441,
+        "p95": 2.9205310641652598,
+        "p99": 3.9448474452903435,
+        "maximum": 7.9187537213658
+      },
+      "High_6504K": {
+        "kelvin": 6504,
+        "samples": 18042,
+        "mean": 1.2830063020906364,
+        "p95": 2.8444546260369137,
+        "p99": 3.9138539730970754,
+        "maximum": 8.297646014596621
+      }
+    }
   }
- }
 }

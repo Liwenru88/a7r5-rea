@@ -10,6 +10,10 @@
     categories: [],
     filters: [],
     baseSamples: [],
+    sampleMode: 'none',
+    sampleLongEdge: 960,
+    sampleScenes: [],
+    sampleTemperatures: [],
     byKey: new Map(),
     activeCategory: '__all__',
     query: '',
@@ -17,8 +21,11 @@
     busy: false,
     detailItem: null,
     detailPhotoIdx: 0,
+    detailSceneIdx: 0,
+    detailTempId: 'rel_shot',
     detailMode: 'split',
     detailSplitPct: 50,
+    detailReqSerial: 0,
   };
 
   function el(id) {
@@ -88,6 +95,16 @@
       state.categories = data.categories || [];
       state.filters = data.filters || [];
       state.baseSamples = data.base_samples || [];
+      state.sampleMode = data.sample_mode || 'none';
+      state.sampleLongEdge = Number(data.sample_long_edge) || 960;
+      state.sampleScenes = data.sample_scenes || [];
+      state.sampleTemperatures = data.sample_temperatures || [];
+      if (
+        state.sampleTemperatures.length &&
+        !state.sampleTemperatures.some((t) => t.id === state.detailTempId)
+      ) {
+        state.detailTempId = state.sampleTemperatures[0].id;
+      }
       state.byKey = new Map(state.filters.map((f) => [f.key, f]));
       state.selectedKeys = state.selectedKeys.filter((k) => state.byKey.has(k));
       state.loaded = true;
@@ -389,44 +406,433 @@
     };
   }
 
+  function sampleRenderUrl(filterKey, sceneId, tempId, size) {
+    return (
+      `/api/filter-samples/render?filter=${encodeURIComponent(filterKey)}` +
+      `&scene=${encodeURIComponent(sceneId)}` +
+      `&temp=${encodeURIComponent(tempId)}` +
+      `&size=${encodeURIComponent(size || 'full')}`
+    );
+  }
+
+  function trackStageImages(stage, images, reqSerial) {
+    const pill = el('libDetailLoading');
+    if (reqSerial !== state.detailReqSerial) return;
+    let remaining = images.length;
+    const setBusy = (busy) => {
+      if (reqSerial !== state.detailReqSerial) return;
+      stage.classList.toggle('is-loading', busy);
+      if (pill) pill.hidden = !busy;
+    };
+    if (!remaining) {
+      setBusy(false);
+      return;
+    }
+    setBusy(true);
+    const doneOne = () => {
+      remaining -= 1;
+      if (remaining <= 0) setBusy(false);
+    };
+    for (const img of images) {
+      if (img.complete && img.naturalWidth > 0) {
+        doneOne();
+      } else {
+        img.addEventListener('load', doneOne, { once: true });
+        img.addEventListener('error', doneOne, { once: true });
+      }
+    }
+  }
+
+  function renderFilmstrip() {
+    const strip = el('libDetailFilmstrip');
+    if (!strip) return;
+    const isLive = state.sampleMode === 'live' && state.sampleScenes.length > 0;
+    if (!isLive) {
+      strip.hidden = true;
+      strip.innerHTML = '';
+      return;
+    }
+    strip.hidden = false;
+    strip.innerHTML = '';
+    state.sampleScenes.forEach((scene, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `lib-thumb-btn${idx === state.detailSceneIdx ? ' active' : ''}`;
+      btn.title = scene.filename || scene.label;
+      const img = document.createElement('img');
+      img.src = scene.thumb_url;
+      img.alt = scene.label;
+      img.loading = 'lazy';
+      const cap = document.createElement('span');
+      cap.textContent = `${String(idx + 1).padStart(2, '0')} · ${scene.stem}`;
+      btn.append(img, cap);
+      btn.onclick = () => {
+        if (state.detailSceneIdx === idx) return;
+        state.detailSceneIdx = idx;
+        renderDetailCompare();
+      };
+      strip.appendChild(btn);
+    });
+    const activeBtn = strip.querySelector('.lib-thumb-btn.active');
+    if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
+      activeBtn.scrollIntoView({ block: 'nearest', inline: 'center' });
+    }
+  }
+
+  function renderTempBar(bar, itemTemps) {
+    if (!bar) return;
+    bar.innerHTML = '';
+    const groups = [];
+    const byGroup = new Map();
+    for (const t of itemTemps) {
+      if (!byGroup.has(t.group)) {
+        const list = [];
+        byGroup.set(t.group, list);
+        groups.push([t.group_label, list]);
+      }
+      byGroup.get(t.group).push(t);
+    }
+    for (const [groupLabel, temps] of groups) {
+      const grp = document.createElement('div');
+      grp.className = 'lib-temp-group';
+      const lbl = document.createElement('span');
+      lbl.className = 'lib-temp-group-label';
+      lbl.textContent = groupLabel;
+      const seg = document.createElement('div');
+      seg.className = 'lib-seg-group';
+      for (const t of temps) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = state.detailTempId === t.id ? 'active' : '';
+        b.textContent = t.short_label;
+        b.title = t.label;
+        b.onclick = () => {
+          state.detailTempId = t.id;
+          renderDetailCompare();
+        };
+        seg.appendChild(b);
+      }
+      grp.append(lbl, seg);
+      bar.appendChild(grp);
+    }
+  }
+
+  function stepScene(delta) {
+    const total = state.sampleScenes.length;
+    if (!total) return;
+    state.detailSceneIdx = (state.detailSceneIdx + delta + total) % total;
+    renderDetailCompare();
+  }
+
   function renderDetailCompare() {
     const item = state.detailItem;
     const toolbar = el('libDetailToolbar');
     const photoTabs = el('libDetailPhotoTabs');
+    const sceneNav = el('libDetailSceneNav');
+    const sceneCounter = el('libDetailSceneCounter');
+    const tempBar = el('libDetailTempBar');
+    const sceneMeta = el('libDetailSceneMeta');
     const modeTabs = el('libDetailModeTabs');
     const holdBtn = el('libDetailHoldOrig');
     const stage = el('libDetailStage');
-    if (!item || !toolbar || !photoTabs || !modeTabs || !stage) return;
+    const strip = el('libDetailFilmstrip');
+    if (!item || !toolbar || !modeTabs || !stage) return;
 
-    const samples = Array.isArray(item.samples) ? item.samples : [];
-    if (!samples.length) {
-      toolbar.hidden = true;
-      stage.hidden = true;
-      stage.innerHTML = '';
+    const isLive = state.sampleMode === 'live' && state.sampleScenes.length > 0;
+    if (holdBtn) {
+      holdBtn.onpointerdown = null;
+      holdBtn.onpointerup = null;
+      holdBtn.onpointerleave = null;
+      holdBtn.onpointercancel = null;
+    }
+
+    if (!isLive) {
+      if (sceneNav) sceneNav.hidden = true;
+      if (tempBar) tempBar.hidden = true;
+      if (sceneMeta) sceneMeta.hidden = true;
+      if (strip) strip.hidden = true;
+      const samples = Array.isArray(item.samples) ? item.samples : [];
+      if (!samples.length) {
+        toolbar.hidden = true;
+        stage.hidden = true;
+        stage.innerHTML = '';
+        if (el('libDetailLoading')) el('libDetailLoading').hidden = true;
+        return;
+      }
+      if (state.detailPhotoIdx >= samples.length) state.detailPhotoIdx = 0;
+      const filterUrl = samples[state.detailPhotoIdx];
+      const baseUrl = state.baseSamples[state.detailPhotoIdx] || '';
+      const hasBase = Boolean(baseUrl);
+      if (!hasBase || state.detailMode === 'grid6') state.detailMode = hasBase ? 'split' : 'single';
+      toolbar.hidden = false;
+      stage.hidden = false;
+      if (photoTabs) {
+        photoTabs.hidden = false;
+        photoTabs.innerHTML = '';
+        samples.forEach((_, idx) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = state.detailPhotoIdx === idx ? 'active' : '';
+          b.textContent = `样片 ${idx + 1}`;
+          b.onclick = () => {
+            state.detailPhotoIdx = idx;
+            renderDetailCompare();
+          };
+          photoTabs.appendChild(b);
+        });
+      }
+      renderStaticStage(item, filterUrl, baseUrl, hasBase, modeTabs, holdBtn, stage);
       return;
     }
-    if (state.detailPhotoIdx >= samples.length) state.detailPhotoIdx = 0;
-    const filterUrl = samples[state.detailPhotoIdx];
-    const baseUrl = state.baseSamples[state.detailPhotoIdx] || '';
-    const hasBase = Boolean(baseUrl);
-    if (!hasBase && state.detailMode !== 'single') state.detailMode = 'single';
+
+    if (photoTabs) photoTabs.hidden = true;
+    if (state.detailSceneIdx >= state.sampleScenes.length) state.detailSceneIdx = 0;
+    const scene = state.sampleScenes[state.detailSceneIdx];
+    const temps = state.sampleTemperatures || [];
+    const activeTemp = temps.find((t) => t.id === state.detailTempId) || temps[0];
+    if (activeTemp) state.detailTempId = activeTemp.id;
 
     toolbar.hidden = false;
     stage.hidden = false;
+    if (sceneNav) sceneNav.hidden = false;
+    if (sceneCounter) {
+      sceneCounter.textContent = `${state.detailSceneIdx + 1} / ${state.sampleScenes.length}`;
+    }
+    if (sceneMeta) {
+      sceneMeta.hidden = false;
+      const tempText = state.detailMode === 'grid6'
+        ? '6 色温自适应网格 (480px)'
+        : `${activeTemp ? activeTemp.label : state.detailTempId} (${state.sampleLongEdge}px 实时渲染)`;
+      sceneMeta.textContent = `场景 ${state.detailSceneIdx + 1}/${state.sampleScenes.length}：${scene.filename} · ${tempText}`;
+    }
 
-    photoTabs.innerHTML = '';
-    samples.forEach((_, idx) => {
+    modeTabs.innerHTML = '';
+    const modes = [
+      ['split', '分割线对比'],
+      ['side', '全片并排对比'],
+      ['grid6', '6 色温同屏对比'],
+      ['single', '仅看样片'],
+    ];
+    for (const [m, label] of modes) {
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = state.detailPhotoIdx === idx ? 'active' : '';
-      b.textContent = `样片 ${idx + 1}`;
+      b.className = state.detailMode === m ? 'active' : '';
+      b.textContent = label;
       b.onclick = () => {
-        state.detailPhotoIdx = idx;
+        state.detailMode = m;
         renderDetailCompare();
       };
-      photoTabs.appendChild(b);
+      modeTabs.appendChild(b);
+    }
+
+    if (tempBar) {
+      tempBar.hidden = state.detailMode === 'grid6';
+      if (state.detailMode !== 'grid6') {
+        renderTempBar(tempBar, temps);
+      }
+    }
+
+    if (holdBtn) {
+      holdBtn.hidden = !(state.detailMode === 'single' || state.detailMode === 'grid6');
+    }
+
+    renderFilmstrip();
+
+    const reqSerial = (state.detailReqSerial += 1);
+    const stageImgs = [];
+    stage.innerHTML = '';
+
+    const tempId = activeTemp ? activeTemp.id : 'rel_shot';
+    const tempShort = activeTemp ? activeTemp.short_label : '';
+    const filterUrl = sampleRenderUrl(item.key, scene.id, tempId, 'full');
+    const baseUrl = sampleRenderUrl('_base', scene.id, tempId, 'full');
+
+    if (state.detailMode === 'split') {
+      const { wrap, imgs } = buildSplitCompare(baseUrl, filterUrl, item.short_name, scene.label, tempShort);
+      stageImgs.push(...imgs);
+      stage.appendChild(wrap);
+    } else if (state.detailMode === 'side') {
+      const grid = document.createElement('div');
+      grid.className = 'lib-side-grid';
+      const pairs = [
+        [baseUrl, `原片 (ST) · ${tempShort}`],
+        [filterUrl, `${item.short_name} · ${tempShort}`],
+      ];
+      for (const [url, label] of pairs) {
+        const fig = document.createElement('figure');
+        fig.className = 'lib-sample-fig';
+        const link = document.createElement('a');
+        link.href = url;
+        link.target = '_blank';
+        link.rel = 'noopener';
+        const img = document.createElement('img');
+        img.src = url;
+        img.alt = label;
+        stageImgs.push(img);
+        link.appendChild(img);
+        const cap = document.createElement('figcaption');
+        cap.innerHTML = `<span>${escapeHtml(label)}</span><span class="hint" style="margin:0">点击看大图 ↗</span>`;
+        fig.append(link, cap);
+        grid.appendChild(fig);
+      }
+      stage.appendChild(grid);
+    } else if (state.detailMode === 'grid6') {
+      const grid = document.createElement('div');
+      grid.className = 'lib-grid6';
+      const swaps = [];
+      for (const t of temps) {
+        const fUrl = sampleRenderUrl(item.key, scene.id, t.id, 'grid');
+        const bUrl = sampleRenderUrl('_base', scene.id, t.id, 'grid');
+        const fig = document.createElement('figure');
+        fig.className = `lib-grid6-card${t.id === tempId ? ' active' : ''}`;
+        fig.title = `点击切换至 ${t.label} (${state.sampleLongEdge}px 细节对比)`;
+        const img = document.createElement('img');
+        img.src = fUrl;
+        img.alt = `${item.short_name} · ${t.label}`;
+        stageImgs.push(img);
+        const cap = document.createElement('figcaption');
+        const nameSpan = document.createElement('strong');
+        nameSpan.textContent = t.short_label;
+        const tagSpan = document.createElement('span');
+        tagSpan.className = 'tag';
+        tagSpan.textContent = t.group_label;
+        cap.append(nameSpan, tagSpan);
+        fig.append(img, cap);
+        fig.onclick = () => {
+          state.detailTempId = t.id;
+          state.detailMode = 'split';
+          renderDetailCompare();
+        };
+        swaps.push({ img, fUrl, bUrl, cap, nameSpan, t });
+        grid.appendChild(fig);
+      }
+      if (holdBtn) {
+        const showOrigAll = () => {
+          for (const s of swaps) {
+            s.img.src = s.bUrl;
+            s.nameSpan.textContent = `原片 ST · ${s.t.short_label}`;
+          }
+        };
+        const showFilterAll = () => {
+          for (const s of swaps) {
+            s.img.src = s.fUrl;
+            s.nameSpan.textContent = s.t.short_label;
+          }
+        };
+        holdBtn.onpointerdown = showOrigAll;
+        holdBtn.onpointerup = showFilterAll;
+        holdBtn.onpointerleave = showFilterAll;
+        holdBtn.onpointercancel = showFilterAll;
+      }
+      stage.appendChild(grid);
+    } else {
+      const wrap = document.createElement('div');
+      wrap.className = 'lib-single-wrap';
+      const img = document.createElement('img');
+      img.src = filterUrl;
+      img.alt = `${item.name} · ${scene.label} · ${tempShort}`;
+      stageImgs.push(img);
+      const badge = document.createElement('span');
+      badge.className = 'lib-badge left';
+      badge.textContent = `${item.short_name} · ${tempShort}（按住画面看原片）`;
+      const showOrig = () => {
+        img.src = baseUrl;
+        badge.textContent = `原片 (ST) · ${tempShort}`;
+      };
+      const showFilter = () => {
+        img.src = filterUrl;
+        badge.textContent = `${item.short_name} · ${tempShort}（按住画面看原片）`;
+      };
+      img.addEventListener('pointerdown', showOrig);
+      img.addEventListener('pointerup', showFilter);
+      img.addEventListener('pointerleave', showFilter);
+      img.addEventListener('pointercancel', showFilter);
+      if (holdBtn) {
+        holdBtn.onpointerdown = showOrig;
+        holdBtn.onpointerup = showFilter;
+        holdBtn.onpointerleave = showFilter;
+        holdBtn.onpointercancel = showFilter;
+      }
+      wrap.append(img, badge);
+      stage.appendChild(wrap);
+    }
+
+    trackStageImages(stage, stageImgs, reqSerial);
+  }
+
+  function buildSplitCompare(baseUrl, filterUrl, shortName, sceneLabel, tempShort) {
+    const wrap = document.createElement('div');
+    wrap.className = 'lib-split-wrap';
+    wrap.tabIndex = 0;
+    wrap.setAttribute('aria-label', '拖动分割线对比原片与滤镜效果');
+
+    const baseImg = document.createElement('img');
+    baseImg.className = 'lib-split-base';
+    baseImg.src = baseUrl;
+    baseImg.alt = `原片 ${sceneLabel}`;
+
+    const overImg = document.createElement('img');
+    overImg.className = 'lib-split-over';
+    overImg.src = filterUrl;
+    overImg.alt = `${shortName} ${sceneLabel}`;
+
+    const divider = document.createElement('div');
+    divider.className = 'lib-split-divider';
+    const handle = document.createElement('span');
+    handle.className = 'lib-split-handle';
+    handle.textContent = '⇄';
+    divider.appendChild(handle);
+
+    const leftBadge = document.createElement('span');
+    leftBadge.className = 'lib-badge left';
+    leftBadge.textContent = tempShort ? `原片 (ST) · ${tempShort}` : '原片 (ST)';
+
+    const rightBadge = document.createElement('span');
+    rightBadge.className = 'lib-badge right';
+    rightBadge.textContent = tempShort ? `${shortName} · ${tempShort}` : shortName;
+
+    const applyPct = (pct) => {
+      const clamped = Math.max(0, Math.min(100, pct));
+      state.detailSplitPct = clamped;
+      overImg.style.clipPath = `inset(0 0 0 ${clamped}%)`;
+      divider.style.left = `${clamped}%`;
+    };
+    applyPct(state.detailSplitPct);
+
+    let dragging = false;
+    const updateFromEvent = (ev) => {
+      const rect = wrap.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      applyPct(((ev.clientX - rect.left) / rect.width) * 100);
+    };
+    wrap.addEventListener('pointerdown', (ev) => {
+      dragging = true;
+      wrap.setPointerCapture(ev.pointerId);
+      updateFromEvent(ev);
+    });
+    wrap.addEventListener('pointermove', (ev) => {
+      if (dragging) updateFromEvent(ev);
+    });
+    wrap.addEventListener('pointerup', (ev) => {
+      dragging = false;
+      if (wrap.hasPointerCapture(ev.pointerId)) wrap.releasePointerCapture(ev.pointerId);
+    });
+    wrap.addEventListener('keydown', (ev) => {
+      if (ev.key === 'ArrowLeft') {
+        ev.stopPropagation();
+        applyPct(state.detailSplitPct - 3);
+      }
+      if (ev.key === 'ArrowRight') {
+        ev.stopPropagation();
+        applyPct(state.detailSplitPct + 3);
+      }
     });
 
+    wrap.append(baseImg, overImg, divider, leftBadge, rightBadge);
+    return { wrap, imgs: [baseImg, overImg] };
+  }
+
+  function renderStaticStage(item, filterUrl, baseUrl, hasBase, modeTabs, holdBtn, stage) {
     modeTabs.innerHTML = '';
     const modes = hasBase
       ? [
@@ -446,75 +852,12 @@
       };
       modeTabs.appendChild(b);
     }
-
     if (holdBtn) {
       holdBtn.hidden = !(hasBase && state.detailMode === 'single');
     }
-
     stage.innerHTML = '';
     if (state.detailMode === 'split' && hasBase) {
-      const wrap = document.createElement('div');
-      wrap.className = 'lib-split-wrap';
-      wrap.tabIndex = 0;
-      wrap.setAttribute('aria-label', '拖动分割线对比原片与滤镜效果');
-
-      const baseImg = document.createElement('img');
-      baseImg.className = 'lib-split-base';
-      baseImg.src = baseUrl;
-      baseImg.alt = `原片 ${state.detailPhotoIdx + 1}`;
-
-      const overImg = document.createElement('img');
-      overImg.className = 'lib-split-over';
-      overImg.src = filterUrl;
-      overImg.alt = `${item.name} 样片 ${state.detailPhotoIdx + 1}`;
-
-      const divider = document.createElement('div');
-      divider.className = 'lib-split-divider';
-      const handle = document.createElement('span');
-      handle.className = 'lib-split-handle';
-      handle.textContent = '⇄';
-      divider.appendChild(handle);
-
-      const leftBadge = document.createElement('span');
-      leftBadge.className = 'lib-badge left';
-      leftBadge.textContent = '原片 (ST)';
-
-      const rightBadge = document.createElement('span');
-      rightBadge.className = 'lib-badge right';
-      rightBadge.textContent = item.short_name;
-
-      const applyPct = (pct) => {
-        const clamped = Math.max(0, Math.min(100, pct));
-        state.detailSplitPct = clamped;
-        overImg.style.clipPath = `inset(0 0 0 ${clamped}%)`;
-        divider.style.left = `${clamped}%`;
-      };
-      applyPct(state.detailSplitPct);
-
-      let dragging = false;
-      const updateFromEvent = (ev) => {
-        const rect = wrap.getBoundingClientRect();
-        if (rect.width <= 0) return;
-        applyPct(((ev.clientX - rect.left) / rect.width) * 100);
-      };
-      wrap.addEventListener('pointerdown', (ev) => {
-        dragging = true;
-        wrap.setPointerCapture(ev.pointerId);
-        updateFromEvent(ev);
-      });
-      wrap.addEventListener('pointermove', (ev) => {
-        if (dragging) updateFromEvent(ev);
-      });
-      wrap.addEventListener('pointerup', (ev) => {
-        dragging = false;
-        if (wrap.hasPointerCapture(ev.pointerId)) wrap.releasePointerCapture(ev.pointerId);
-      });
-      wrap.addEventListener('keydown', (ev) => {
-        if (ev.key === 'ArrowLeft') applyPct(state.detailSplitPct - 3);
-        if (ev.key === 'ArrowRight') applyPct(state.detailSplitPct + 3);
-      });
-
-      wrap.append(baseImg, overImg, divider, leftBadge, rightBadge);
+      const { wrap } = buildSplitCompare(baseUrl, filterUrl, item.short_name, `样片 ${state.detailPhotoIdx + 1}`, '');
       stage.appendChild(wrap);
     } else if (state.detailMode === 'side' && hasBase) {
       const grid = document.createElement('div');
@@ -581,7 +924,13 @@
     const title = el('libDetailTitle');
     if (!dlg || !body || !title) return;
     state.detailItem = item;
-    state.detailMode = state.baseSamples.length ? 'split' : 'single';
+    if (state.sampleMode === 'live' && state.sampleScenes.length) {
+      if (!['split', 'side', 'grid6', 'single'].includes(state.detailMode)) {
+        state.detailMode = 'split';
+      }
+    } else {
+      state.detailMode = state.baseSamples.length ? 'split' : 'single';
+    }
     state.detailSplitPct = 50;
     title.textContent = `${item.short_name} · ${item.name}`;
     updateDetailSlotButton();
@@ -712,6 +1061,23 @@
     if (dlZip) dlZip.addEventListener('click', () => packAndDownload('zip'));
     const impProj = el('libImportToProject');
     if (impProj) impProj.addEventListener('click', () => packAndDownload('project'));
+    const prevScene = el('libDetailPrevScene');
+    if (prevScene) prevScene.addEventListener('click', () => stepScene(-1));
+    const nextScene = el('libDetailNextScene');
+    if (nextScene) nextScene.addEventListener('click', () => stepScene(1));
+    const detailDlg = el('libDetailDialog');
+    if (detailDlg) {
+      detailDlg.addEventListener('keydown', (ev) => {
+        if (state.sampleMode !== 'live' || !state.sampleScenes.length) return;
+        if (ev.key === '[' || ev.key === 'ArrowLeft') {
+          ev.preventDefault();
+          stepScene(-1);
+        } else if (ev.key === ']' || ev.key === 'ArrowRight') {
+          ev.preventDefault();
+          stepScene(1);
+        }
+      });
+    }
 
     fetchLibrary();
   }

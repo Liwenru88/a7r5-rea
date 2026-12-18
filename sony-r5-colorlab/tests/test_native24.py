@@ -141,10 +141,20 @@ def test_command_line_format_and_no_overwrite(tmp_path):
     command = [sys.executable, str(script), str(source), '--output', str(target)]
     bad = subprocess.run(command + ['--format', '4'], capture_output=True)
     assert bad.returncode != 0 and not target.exists()
+    # 默认输出 R5CUST6 并固定 PT 高光基线 (knee_mode=1)
     good = subprocess.run(command, capture_output=True, text=True)
-    assert good.returncode == 0 and json.loads(good.stdout)['version'] == 5
-    assert codec.unpack(target.read_bytes())['entries'] == codec.load(source)['entries']
+    assert good.returncode == 0 and json.loads(good.stdout)['version'] == 6
+    decoded = codec.unpack(target.read_bytes())['entries']
+    assert all(e['knee_mode'] == 1 and e['ygain0'] == 0 and e['knee_point'] == 0 and e['knee_slope'] == 0 for e in decoded)
+    for orig, out in zip(codec.load(source)['entries'], decoded):
+        for k in ('number', 'short_name', 'full_name', 'cc1_delta', 'block13', 'gamma_native_129', 'grid_5x9x9'):
+            assert out[k] == orig[k]
     saved = target.read_bytes()
     again = subprocess.run(command, capture_output=True)
     assert again.returncode != 0 and target.read_bytes() == saved
+    # 显式指定 --format 5 --highlight-baseline none 仍支持导出 v5
+    target_v5 = tmp_path / 'R5NATIVE_V5.BIN'
+    v5 = subprocess.run([sys.executable, str(script), str(source), '--format', '5', '--highlight-baseline', 'none', '--output', str(target_v5)], capture_output=True, text=True)
+    assert v5.returncode == 0 and json.loads(v5.stdout)['version'] == 5
+    assert codec.unpack(target_v5.read_bytes())['entries'] == codec.load(source)['entries']
     assert source.read_bytes() == original

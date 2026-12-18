@@ -23,10 +23,13 @@ def upload(service, data, token=None):
     return status,raw
 
 
-@pytest.mark.parametrize('slots,version',[(list(range(1,13)),4),([1,12],5),([1,12,24],5),(list(range(1,25)),5),([],4),([],5)])
+@pytest.mark.parametrize('slots,version', [([1,12],4),([1,12],5),([1,12,24],5),(list(range(1,25)),5),(list(range(1,25)),6),([],4),([],5)])
 def test_import_roundtrip_and_rename(http_server,slots,version):
     original=project(slots);original.pop('export_sources')
-    original['schema']=core.compiler.SCHEMAS[version]
+    if version==6:
+        original=core.enforce_v6_baseline(original)
+    else:
+        original['schema']=core.compiler.SCHEMAS[version]
     binary=core.compiler.pack(original)
     status,raw=upload(http_server,binary)
     assert status==200,raw
@@ -34,13 +37,20 @@ def test_import_roundtrip_and_rename(http_server,slots,version):
     assert value['audit']['format_version']==version
     assert value['audit']['slots']==slots
     assert core.compiler.pack({k:v for k,v in cfg.items() if k!='export_sources'})==binary
-    # JSON保存再加载、服务内部状态重建均使用落盘来源，不依赖内存登记表。
+    # JSON保存再加载、服务内部状态重建均使用落盘来源；导出统一强制升级为 R5CUST6 + PT 基线。
     cfg=json.loads(json.dumps(cfg))
     status,raw=request(http_server,'POST','/api/export',cfg)
     assert status==200,raw
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-        assert archive.read('R5NATIVE.BIN')==binary
+        exported_bin=archive.read('R5NATIVE.BIN')
+        assert exported_bin[:8]==b'R5CUST6\0'
+        decoded=core.compiler.unpack(exported_bin)
+        assert all(e['knee_mode']==1 and e['ygain0']==0 for e in decoded['entries'])
+        for orig,out in zip(original['entries'],decoded['entries']):
+            for k in ('number','short_name','full_name','cc1_delta','block13','gamma_native_129','grid_5x9x9'):
+                assert out[k]==orig[k]
         audit=json.loads(archive.read('export_audit.json'))
+        assert audit['format_version']==6 and audit['highlight_baseline']=='pt'
         assert all(r['kind']=='imported-bin' for r in audit['grid_sources'])
     if slots:
         cfg['entries'][0].update(short_name='RENAME',full_name='导入改名')
@@ -48,7 +58,7 @@ def test_import_roundtrip_and_rename(http_server,slots,version):
         assert status==200,raw
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             decoded=core.compiler.unpack(archive.read('R5NATIVE.BIN'))
-        assert decoded['entries'][0]['full_name']=='导入改名'
+        assert decoded['entries'][0]['full_name']=='导入改名' and decoded['entries'][0]['knee_mode']==1
 
 
 def test_relocation_to_slot24_and_color_binding(http_server):

@@ -1,52 +1,52 @@
 {
- "schema": "r5-filter-description/1",
- "id": "CNT",
- "name": "Canon Neutral",
- "short_name": "CNT",
- "series": "Canon",
- "description": "v5 三色温版本：3548K / 5419K / 6504K；保留日光主锚并加入暖光与高色温外推约束。",
- "updated": "2026-12-14",
- "sha256": "bfc5e93344395cd184c9e48a843e716148c0a02041a4c0dd7e88424423544c3a",
- "camera_tested": false,
- "order": 21,
- "type": "digital",
- "training_error": {
-  "status": "available",
-  "metric": "ΔE00",
-  "mean": 0.7426762808523194,
-  "p95": 1.7368393502191262,
-  "maximum": 6.93383236688542,
-  "samples": 18006,
-  "split": "test",
-  "protocol": "v5-chart-3cct-center5-20261214",
-  "label": "v5 三色温色卡 · 5419K 主锚独立测试",
-  "dataset_id": "v5-sony100mp-a1_5419k-center5-20261211",
-  "operator_sha256": "cc6579ebb3c5822417354a662ebbcc3958bf2b896984ae59945bed0488e3f2b3",
-  "by_illuminant": {
-   "B_3548K": {
-    "kelvin": 3548,
-    "samples": 18040,
-    "mean": 0.7824569205251726,
-    "p95": 1.8634295868106168,
-    "p99": 3.0742566547549552,
-    "maximum": 6.910645898484395
-   },
-   "A1_5419K": {
-    "kelvin": 5419,
-    "samples": 18006,
+  "schema": "r5-filter-description/1",
+  "id": "CNT",
+  "name": "Canon Neutral",
+  "short_name": "CNT",
+  "series": "Canon",
+  "description": "v5 三色温版本：3548K / 5419K / 6504K；保留日光主锚并加入暖光与高色温外推约束。",
+  "updated": "2026-12-14",
+  "sha256": "9d46838b5bb9b316e2c6b7cd162f807155dac1d2f7d1011fd4b39f8b65b4f06a",
+  "camera_tested": false,
+  "order": 21,
+  "type": "digital",
+  "training_error": {
+    "status": "available",
+    "metric": "ΔE00",
     "mean": 0.7426762808523194,
     "p95": 1.7368393502191262,
-    "p99": 3.0703370232849405,
-    "maximum": 6.93383236688542
-   },
-   "High_6504K": {
-    "kelvin": 6504,
-    "samples": 18042,
-    "mean": 0.7505503217997302,
-    "p95": 1.7829893615040688,
-    "p99": 2.9605764044542684,
-    "maximum": 6.643893190262778
-   }
+    "maximum": 6.93383236688542,
+    "samples": 18006,
+    "split": "test",
+    "protocol": "v5-chart-3cct-center5-20261214",
+    "label": "v5 三色温色卡 · 5419K 主锚独立测试",
+    "dataset_id": "v5-sony100mp-a1_5419k-center5-20261211",
+    "operator_sha256": "cc6579ebb3c5822417354a662ebbcc3958bf2b896984ae59945bed0488e3f2b3",
+    "by_illuminant": {
+      "B_3548K": {
+        "kelvin": 3548,
+        "samples": 18040,
+        "mean": 0.7824569205251726,
+        "p95": 1.8634295868106168,
+        "p99": 3.0742566547549552,
+        "maximum": 6.910645898484395
+      },
+      "A1_5419K": {
+        "kelvin": 5419,
+        "samples": 18006,
+        "mean": 0.7426762808523194,
+        "p95": 1.7368393502191262,
+        "p99": 3.0703370232849405,
+        "maximum": 6.93383236688542
+      },
+      "High_6504K": {
+        "kelvin": 6504,
+        "samples": 18042,
+        "mean": 0.7505503217997302,
+        "p95": 1.7829893615040688,
+        "p99": 2.9605764044542684,
+        "maximum": 6.643893190262778
+      }
+    }
   }
- }
 }

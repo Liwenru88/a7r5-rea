@@ -21,7 +21,7 @@ const run=code=>vm.runInContext(code,context);
 run(`
   const entry=n=>({number:n,short_name:'TEST'+n,full_name:'测试'+n,cc1_delta:[[0]],block13:[[[0]]],
     gamma_native_129:[0,10],grid_5x9x9:{coefficients:[[[[0]]]]}});
-  boot={slot_limit:24,config_schemas:{4:'r5-custom-filter-config/4',5:'r5-custom-filter-config/5'},
+  boot={slot_limit:24,config_schemas:{4:'r5-custom-filter-config/4',5:'r5-custom-filter-config/5',6:'r5-custom-filter-config/6'},
     template:{schema:'r5-custom-filter-config/4'},presets:[entry(1),entry(2)],stock_grids:[],max_project_bytes:2097152,token:'test'};
   baselineNote=()=>{};renderEditors=()=>syncRaw();toast=()=>{};
   let responseProject={schema:'r5-custom-filter-config/5',entries:[entry(1),entry(24)],
@@ -70,5 +70,8 @@ const state=n=>get('looks').children[n-1].dataset.state;
   assert.equal(state(24),'empty');assert.equal(run('drafts.size'),0,'替换库不能残留旧草稿');
   run("applyImportedProject({schema:'r5-custom-filter-config/5',entries:[],export_sources:{}})");
   assert.equal(run('projectVersion(collection)'),5,'导入v5后不因仅含低槽或空库而静默降级');
+  await run("importConfiguration({name:'R5NATIVE_V6.BIN',size:59552},'bin')");
+  run("applyImportedProject({schema:'r5-custom-filter-config/6',entries:[entry(24)],export_sources:{'24':{kind:'imported-bin',sha256:'b'.repeat(64),source_number:24}}})");
+  assert.equal(run('projectVersion(collection)'),6,'导入满24槽 59552B R5CUST6 后保持 v6');
   console.log(JSON.stringify({status:'PASS',slots:24,states:['configured','empty','modified']}));
 })().catch(e=>{console.error(e);process.exitCode=1;});

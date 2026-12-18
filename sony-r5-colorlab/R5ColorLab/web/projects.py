@@ -59,10 +59,12 @@ def slots(value):
 
 
 def draft_entry(entry, number):
-    # 草稿允许暂时超出编译范围，但数组结构必须始终可编辑。
-    if not isinstance(entry, dict) or set(entry) != {
-        'number', 'short_name', 'full_name', 'cc1_delta', 'block13', 'gamma_native_129', 'grid_5x9x9'
-    } or type(entry['number']) is not int or entry['number'] != number:
+    # 草稿允许暂时超出编译范围，但数组结构必须始终可编辑（兼容 v4/v5 及 v6 扩展字段）。
+    required = set(core.compiler.BASE_ENTRY_KEYS)
+    allowed = required | set(core.compiler.V6_EXT_KEYS)
+    if (not isinstance(entry, dict) or not required.issubset(entry) or
+            not set(entry).issubset(allowed) or
+            type(entry['number']) is not int or entry['number'] != number):
         raise ValueError('草稿配方结构无效')
     for key in ('short_name', 'full_name'):
         if not isinstance(entry[key], str) or len(entry[key]) > 256:
@@ -73,12 +75,26 @@ def draft_entry(entry, number):
     for data, shape in ((entry['cc1_delta'], [3, 8]), (entry['block13'], [3, 16, 6]),
                         (entry['gamma_native_129'], [129]), (grid['coefficients'], [3, 5, 9, 9])):
         core.compiler.integers(data, shape, -2147483648, 2147483647)
+    if core.compiler.V6_EXT_KEYS.intersection(entry):
+        km = entry.get('knee_mode', 0)
+        y0 = entry.get('ygain0', 0)
+        kp = entry.get('knee_point', 0)
+        ks = entry.get('knee_slope', 0)
+        if not core.compiler.knee_valid(km, y0, kp, ks):
+            raise ValueError('草稿高光基线扩展参数无效')
+        if not core.compiler.tune_preset_valid(entry.get('tune_mask', 0), entry.get('tune_preset', [0] * 8)):
+            raise ValueError('草稿质感预设扩展参数无效')
 
 
 def config(value):
     entries = value['entries']
-    # v5 导入库保留格式。新建库按实际使用的最高槽号选择格式。
-    version = 5 if value['format'] == 5 or any(e['number'] > 12 for e in entries) else 4
+    # v6 / v5 导入库保留格式；带 v6 扩展字段时自动使用 v6，否则按最大槽号选最小格式。
+    if value['format'] == 6 or any(core.compiler.V6_EXT_KEYS.intersection(e) for e in entries):
+        version = 6
+    elif value['format'] == 5 or any(e['number'] > 12 for e in entries):
+        version = 5
+    else:
+        version = 4
     return core.compiler.config(entries, version)
 
 
@@ -155,7 +171,7 @@ def median_entries(entries, offsets):
 
 
 def validate_state(value):
-    if type(value['format']) is not int or value['format'] not in (4, 5):
+    if type(value['format']) is not int or value['format'] not in (4, 5, 6):
         raise ValueError('工程 BIN 格式无效')
     if type(value['selected']) is not int or not 1 <= value['selected'] <= 24:
         raise ValueError('当前槽位无效')
@@ -236,7 +252,7 @@ def restore(data):
         raise ValueError('导出记录无效')
     for record in value['exports']:
         if (not isinstance(record, dict) or set(record) != {'at', 'sha256', 'format', 'slots'} or
-                type(record['at']) is not int or record['format'] not in (4, 5) or
+                type(record['at']) is not int or record['format'] not in (4, 5, 6) or
                 not isinstance(record['slots'], list) or len(record['slots']) > 24 or
                 any(type(i) is not int or not 1 <= i <= 24 for i in record['slots'])):
             raise ValueError('导出记录无效')
@@ -358,14 +374,16 @@ class Store:
             references[digest] = {entry['number']: entry for entry in entries}
 
         def summarize(entries):
-            version = core.compiler.format_version(config({**value, 'entries': list(entries.values())}))
+            recipe = core.enforce_v6_baseline(config({**value, 'entries': list(entries.values())}))
+            version = core.compiler.format_version(recipe)
             differences = {}
             for digest, original in references.items():
                 differences[digest] = dict(
                     added=sorted(entries.keys() - original.keys()),
                     removed=sorted(original.keys() - entries.keys()),
                     changed=sorted(n for n in original.keys() & entries.keys() if entries[n] != original[n]))
-            return dict(format=version, slots=[dict(number=n, name=entries[n]['full_name']) for n in sorted(entries)],
+            return dict(format=version, highlight_baseline=core.compiler.DEFAULT_HIGHLIGHT_BASELINE,
+                        slots=[dict(number=n, name=entries[n]['full_name']) for n in sorted(entries)],
                         differences=differences)
 
         with_drafts = {**saved, **drafts}
@@ -405,12 +423,14 @@ class Store:
                                       method='coefficient-median-round-even-v1',
                                       offsets_sha256=core.sha(encoded(offsets)), limited_slots=limited)
             recipe['entries'] = list(converted.values())
+        recipe = core.enforce_v6_baseline(recipe)
         binary, compiler, firmware, version = core.compile_config(recipe)
         slots_used = sorted(e['number'] for e in recipe['entries'])
         record = dict(at=time.time_ns() // 1_000_000, sha256=core.sha(binary), format=version, slots=slots_used)
         audit = dict(schema='r5-colorlab-project-export/1', project_id=value['id'],
                      project_revision=value['revision'], binary_sha256=record['sha256'],
                      native_numbers=slots_used, format_version=version, firmware=firmware,
+                     highlight_baseline=core.compiler.DEFAULT_HIGHLIGHT_BASELINE,
                      compiler_sha256=core.sha(compiler.read_bytes()), white_balance_in_binary=False,
                      color_accuracy_accepted=False, manual_parameters_allowed=True,
                      slot_origin_metadata=value['sources'], bytes=len(binary))

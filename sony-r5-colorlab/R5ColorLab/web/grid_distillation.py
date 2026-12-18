@@ -533,11 +533,12 @@ def firmware_config(job, key, configuration_only=False):
         raise ValueError('压缩网格只能绑定本任务的一项原生拟合参数')
     config['entries'][0]['grid_5x9x9'] = dict(
         coefficients=grid.T.reshape(3,5,9,9).astype(int).tolist())
-    payload, _, firmware, version = core.compile_config(config)
     if configuration_only:
         return config
+    config = core.enforce_v6_baseline(config)
+    payload, _, firmware, version = core.compile_config(config)
     audit = dict(schema=f'r5-custom-filter-grid-export/{version}', firmware_required=firmware,
-                 format_version=version,
+                 format_version=version, highlight_baseline=core.compiler.DEFAULT_HIGHLIGHT_BASELINE,
                  SD_import_policy='replace-entire-set; missing selected configuration turns custom filter off',
         grid_required=True, config_numbers_are_independent=True,
         compatible_with_stock_418=False, camera_tested=False, grid_key=key,

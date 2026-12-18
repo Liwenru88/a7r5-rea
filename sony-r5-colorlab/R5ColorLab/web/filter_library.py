@@ -82,10 +82,15 @@ def _read_bin_entry(bin_path: Path) -> tuple[dict, str]:
 
 def catalog(root: Path | None = None) -> dict:
     base = (root or filters_root()).resolve()
+    import live_samples
+    live_meta = live_samples.public_metadata()
+
     if not base.is_dir():
         return {
             'filters_dir': str(base),
             'slot_limit': core.compiler.SLOT_LIMIT,
+            'base_samples': [],
+            **live_meta,
             'categories': [],
             'filters': [],
         }
@@ -166,6 +171,7 @@ def catalog(root: Path | None = None) -> dict:
         'filters_dir': str(base),
         'slot_limit': core.compiler.SLOT_LIMIT,
         'base_samples': base_samples,
+        **live_meta,
         'categories': categories,
         'filters': items,
     }
@@ -175,8 +181,8 @@ def _resolve_entries(
     items: list,
     root: Path | None = None,
     *,
-    highlight_baseline=None,
-    format_version: int | None = None,
+    highlight_baseline=core.compiler.DEFAULT_HIGHLIGHT_BASELINE,
+    format_version: int | None = 6,
 ) -> tuple[list[dict], list[dict], dict]:
     if not isinstance(items, list) or not (1 <= len(items) <= core.compiler.SLOT_LIMIT):
         raise ValueError(f'请选择 1～{core.compiler.SLOT_LIMIT} 款滤镜')
@@ -283,6 +289,8 @@ def _resolve_entries(
             entry.setdefault('tune_preset', [0] * 8)
         target_version = 6
     else:
+        if format_version in (4, 5):
+            entries = [{k: v for k, v in e.items() if k not in core.compiler.V6_EXT_KEYS} for e in entries]
         target_version = format_version
 
     config = core.config(entries, version=target_version)
@@ -297,8 +305,8 @@ def pack_bundle(
     items: list,
     root: Path | None = None,
     *,
-    highlight_baseline=None,
-    format_version: int | None = None,
+    highlight_baseline=core.compiler.DEFAULT_HIGHLIGHT_BASELINE,
+    format_version: int | None = 6,
 ) -> tuple[bytes, dict, dict]:
     entries, sources_meta, config = _resolve_entries(
         items,
@@ -328,8 +336,8 @@ def import_bundle_to_project(
     runs: Path,
     root: Path | None = None,
     *,
-    highlight_baseline=None,
-    format_version: int | None = None,
+    highlight_baseline=core.compiler.DEFAULT_HIGHLIGHT_BASELINE,
+    format_version: int | None = 6,
 ) -> dict:
     payload, _, _ = pack_bundle(
         items,

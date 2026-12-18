@@ -24,6 +24,7 @@ import chart_target
 import chart_datasets
 import export_policy423
 import filter_library
+import live_samples
 import projects
 import batch_training
 from grid_models import default_response
@@ -370,6 +371,21 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == '/api/filter-library':
                 return self.respond(filter_library.catalog())
+            if path.startswith('/api/filter-samples/thumb/'):
+                from urllib.parse import unquote
+                name = unquote(path[len('/api/filter-samples/thumb/'):])
+                scene_id = name[:-4] if name.endswith('.jpg') else name
+                return self.respond(live_samples.thumb_jpeg(scene_id), 'image/jpeg')
+            if path == '/api/filter-samples/render':
+                query = parse_qs(urlparse(self.path).query)
+                filter_key = query.get('filter', ['_base'])[0]
+                scene_id = query.get('scene', [''])[0]
+                temp_id = query.get('temp', ['rel_shot'])[0]
+                size = query.get('size', ['full'])[0]
+                return self.respond(
+                    live_samples.render_sample_jpeg(filter_key, scene_id, temp_id, size=size),
+                    'image/jpeg',
+                )
             if path.startswith('/api/filter-samples/'):
                 from urllib.parse import unquote
                 rel = unquote(path[len('/api/filter-samples/'):])
@@ -641,7 +657,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/import-bin':
                 if (not core.compiler.HEADER <= length <= core.compiler.MAXIMUM or
                         self.headers.get('Content-Type') != 'application/octet-stream'):
-                    raise ValueError('请上传128～58976字节的R5NATIVE.BIN（v4／v5）')
+                    raise ValueError(f'请上传128～{core.compiler.MAXIMUM}字节的R5NATIVE.BIN（v4／v5／v6）')
                 data = self.rfile.read(length)
                 if len(data) != length:
                     raise ValueError('BIN上传不完整')
@@ -889,14 +905,17 @@ class Handler(BaseHTTPRequestHandler):
                     RAW_LOCK.release()
             if path == '/api/export':
                 config, receipts = export_policy423.validate(body, RUNS)
+                config = core.enforce_v6_baseline(config)
                 payload,compiler_path,firmware,version = core.compile_config(config)
+                exported_json = {**config, 'export_sources': body.get('export_sources', {})}
                 memory = io.BytesIO()
                 with zipfile.ZipFile(memory, 'w', zipfile.ZIP_DEFLATED) as archive:
-                    archive.writestr('native_config.json', dump(body))
+                    archive.writestr('native_config.json', dump(exported_json))
                     archive.writestr('R5NATIVE.BIN', payload)
                     archive.writestr('export_audit.json', dump(dict(schema='r5-web-export/1',
-                        binary_sha256=core.sha(payload), bytes=len(payload), native_numbers=[e['number'] for e in body['entries']],
+                        binary_sha256=core.sha(payload), bytes=len(payload), native_numbers=[e['number'] for e in config['entries']],
                         white_balance_in_binary=False, color_accuracy_accepted=False, firmware=firmware,format_version=version,
+                        highlight_baseline=core.compiler.DEFAULT_HIGHLIGHT_BASELINE,
                         grid_required=True, config_numbers_are_independent=True, grid_sources=receipts,
                         SD_import_policy='replace-entire-set; missing selected configuration turns custom filter off',
                         compiler_sha256=core.sha(compiler_path.read_bytes()))))
@@ -905,8 +924,8 @@ class Handler(BaseHTTPRequestHandler):
                 fmt = (body.get('format') or 'bin').lower()
                 items = body.get('items') or []
                 req_ver = body.get('format_version')
-                req_hb = body.get('highlight_baseline', 'st')
-                # 默认以 R5CUST6 固定 ST 原厂高光基线打包；显式指定 v4/v5 或关闭高光基线时回退旧格式
+                req_hb = body.get('highlight_baseline', core.compiler.DEFAULT_HIGHLIGHT_BASELINE)
+                # 全路径默认/强制以 R5CUST6 固定 PT 原厂高光基线打包；仅当显式指定 v4/v5 或关闭高光基线时回退
                 if req_ver in (4, 5) or req_hb in (None, False, '', 'none', 'off'):
                     pack_kwargs = dict(highlight_baseline=None, format_version=req_ver)
                 else:

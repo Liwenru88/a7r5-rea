@@ -22,10 +22,11 @@ from compute_backend import render_native
 from edit_parameter_context import ParameterContext, RuntimeColor
 from grid_models import default_response
 
-SOURCES = [
-    Path('/Users/wenruli/Desktop/验证数据/原始照片/3660894239.arw'),
-    Path('/Users/wenruli/Desktop/验证数据/原始照片/3864086486.arw'),
-]
+import os
+
+# 默认从环境变量读取样片目录，也可通过命令行参数传入多个 ARW 路径
+_DEFAULT_DIR = os.environ.get('R5_SAMPLE_ARW_DIR', '')
+SOURCES = sorted(Path(_DEFAULT_DIR).glob('*.[aA][rR][wW]')) if _DEFAULT_DIR and Path(_DEFAULT_DIR).is_dir() else []
 LONG_EDGE = 720
 CHUNK_PIXELS = 65536
 
