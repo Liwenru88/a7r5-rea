@@ -164,7 +164,7 @@ def build(output, baseline, inputs_directory=None, a7cr_donor_dir=None):
     extra_calls += [(0x2208e68,'n12_group_title',0x1bd54d8),
                     (0x2208f7c,'n12_list_projection',0x1bc36f8),(0x220847c,'n12_list_projection',0x1bc36f8),
                     (0x22074b4,'n12_tabs_nextrow',0x1bd7234)]
-    extra_calls += [(at,'n12_tune_send',0x355882c) for at in (0x355a4a4,0x3561498,0x35613dc,0x3561364,
+    extra_calls += [(at,'n12_tune_send',0x355882c) for at in (0x355a4a4,0x356152c,0x3561498,0x35613dc,0x3561364,
                     0x35612ec,0x3561274,0x35611fc,0x3561184,0x356110c)]
     extra_calls += [(0x35589d8,'n12_tune_transport_send',0x16dafc0)]
     source = replace_exact(source, "(0x2208e8c,'n12_title_name',0x1bd5508)]",
@@ -188,6 +188,14 @@ def build(output, baseline, inputs_directory=None, a7cr_donor_dir=None):
         ap_final_bytes, record['af_port_AP'] = af_mod.patch_ap_auto(
             ap_final_bytes, stock_ap_bytes, donor_ap_bytes
         )
+    hdr_mod = load(HERE / 'hdr/patch.py', 'stable_auto_hdr_ap')
+    ap_final_bytes, record['auto_hdr_AP'] = hdr_mod.patch_ap(
+        ap_final_bytes,
+        stock_ap_bytes,
+        work / 'hdr-ap',
+    )
+    if not record['auto_hdr_AP']['reverse_exact']:
+        raise ValueError('自动 HDR AP 装配审计失败')
     ap_path = output / 'appFw.so'
     ap_path.write_bytes(ap_final_bytes)
     icons12 = load(FEATURE / 'unified_icons.py', 'native24_old_icons')

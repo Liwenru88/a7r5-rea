@@ -1,9 +1,12 @@
 {
-  "version": "4.40",
+  "version": "4.51",
   "status": "DEVICE_ACCEPTANCE_VERIFIED",
   "base_version": "4.00",
   "package_generated": true,
   "included_enhancements": [
+    "自动 HDR 合成 4.51 正式版（实机已验证核心合成闭环）：① 61MP 多核+NEON 极速流式引擎（Loeffler 整数蝴蝶 IDCT/FDCT、ARM64 NEON 4:2:2/金字塔/双线性对齐、Q24 倒数量化、SWAR 比特缓冲、3 槽异步编码线程、3 核并行 8 行分条解码与 Enfuse 权重，仅串行化 Fsys IPC，-O3 -mcpu=cortex-a35）；② 竖屏/横屏自适应顶层 OSD（读取原厂方向槽 0x08014ed8，在 640x480 与 480x640 间动态重设 Widget 尺寸、居中模态卡片与右上角后台胶囊/待命角标/完成提示，且全态保持 WidgetMode=2 纯显示穿透不拦截触控）；③ 完整保留用户槽 0x07f1f068 掉电记忆、+0x48/+0x90 真写卡忙门控、动态盘符/media_id/日期目录扫盘与 SIDB 即时回放注册",
+    "自定义滤镜 100% 彻底隔离原厂全部创意外观与 6 个原厂自定义外观（Custom Look 1..6）：AP->CP 传输层（r5_tune_overlay）将任意非 ST(0) 且非关闭/PP(0xff) 的外观底座统一归一化为 ST(0)，未指定 v6 预设的 8 项空间微调基准锚定为 ST 标准中性 {0,0,0,0,0,3,3,0}；并在 r5_tune_library 加载历史 R5TUNE.BIN 时自动刷新旧版残留的非 ST 初始基准同时保留用户相对偏移；切回原厂外观时 100% 原样放行无损恢复",
+    "连续阶段曝光「自动 HDR 合成」核心引擎（简中/繁中/日/英四语 4 档：关 / 开自然 / 开增强 / 开防重影；零 CP 修改、零 ext2 新增文件、独立 AP_RX=0x08f40000；滚动行金字塔 61MP 峰值堆仅 31.94 MB；拍完弹全屏进度页支持 MENU 切后台胶囊、S1 半按快门秒退透传、DELETE 取消；纯 C 零依赖流式 JPEG + libmpr SIDB 即时回放注册）",
     "A7CR 2.01 -> A7R V 4.00 AI Auto 自动主体识别完整移植（含双端 40+40 MiB DMM、CP 69/178/49 MiB 三池、ADAM 1.25 MiB 堆与 default.nab 模型替换，支持 --no-auto 一键构建纯 P0 安全恢复包）",
     "LA-EA5 A 口转接镜头视频模式 AF 菜单解锁（AP 0x515C7A8 1 字节）+ CP 侧 lens-af-compat",
     "实时曝光波形图 V2 迁至 0x01af9000..0x01afb000（严格清空 Core 0 早启栈 [0x109d5c, 0x109f28)）+ 新增「显示选项 → 直方图水平线」独立菜单开关（mkey=0x446 / apid=0x081d，静态/视频 LCD+EVF 全覆盖）",
@@ -18,7 +21,8 @@
   "device_acceptance_verified": true,
   "installability_confirmed": true,
   "known_limitations": [
-    "4.40 含 A7CR 2.01 AI Auto 跨核内存池重划与早启解压缩叠加层，已完成全离线双次构建、Unicorn 机器码回归、e2fsck -fn、736,841 帧明文回读校验及实机安装全功能验收；仍建议随手留存 4.35 纯 P0 安全恢复包与机内原始备份以备回退",
+    "4.51 已完成离线双次确定性构建、Unicorn AArch64 机器码回归、e2fsck -fn、736,841 帧明文回读校验及实机安装全功能验收（含连续阶段曝光自动 HDR 合成极速引擎、横/竖屏 OSD 与触控穿透、自定义滤镜对原厂外观及 6 个原厂自定义外观的完全隔离）；HEIF 自动 HDR 硬件 DMM 帧桥接暂为安全退出占位不损原片",
+    "4.51 含 A7CR 2.01 AI Auto 跨核内存池重划与早启解压缩叠加层，仍建议随手留存 4.35 纯 P0 安全恢复包与机内原始备份以备回退",
     "Phase 3B（r5g_pool / free() / 47 处 owner Hook）继续暂缓封存；当前 486,352 B 不可变堆零 UAF 风险"
   ]
 }

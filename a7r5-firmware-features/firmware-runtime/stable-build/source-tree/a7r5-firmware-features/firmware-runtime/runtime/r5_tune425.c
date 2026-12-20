@@ -21,6 +21,8 @@ static int8_t wire_values[8],committed_values[8],wire_native[8],wire_actual[8],w
 static uint32_t committed_enabled,committed_seq;
 static const int8_t low[8]={-9,-9,-9,0,-9,0,1,0};
 static const int8_t high[8]={9,9,9,9,9,9,5,9};
+/* 标准 ST 创意外观中性 8 项基准（对比度/高光/阴影/褪色/饱和度/锐度/锐度范围/清晰度） */
+static const int8_t st_neutral[8]={0,0,0,0,0,3,3,0};
 static const uint16_t wire_ids[8]={0x4030,0x40f3,0x40f4,0x40f5,0x4031,0x4032,0x40f6,0x40f7};
 static const uint16_t wire_offsets[8]={0x1cc,0x6dc,0x6e8,0x6f4,0x1d8,0x1e4,0x700,0x70c};
 static uint32_t get(const uint8_t *p){return (uint32_t)p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24;}
@@ -144,6 +146,14 @@ bind:
     pinned[at]=1;
     slot_preset_mask[i]=set->look[i].tune_mask;
     copy(slot_preset[i],set->look[i].tune_preset,8);
+    /* 同步校正历史 R5TUNE.BIN 条目的初始基准，清除旧版本残留的非 ST 原厂外观基准，
+     * 保留用户已存的相对偏移 saved/work，确保 UI 显示与 CP 下发 100% 锚定于滤镜自身参数。 */
+    if(LOAD(&catalog[at].seeded)){
+     for(unsigned p=0;p<8;p++){
+      int base=(slot_preset_mask[i]&(1u<<p))?slot_preset[i][p]:st_neutral[p];
+      catalog[at].initial[p]=(int8_t)(valid(p,base)?base:st_neutral[p]);
+     }
+    }
    }
   }
   /* 第 2 遍：为未命中的新身份分配槽位；满 128 条时优先淘汰不在当前 24 槽且未改动偏移的历史条目，
@@ -172,6 +182,14 @@ bind:
     pinned[at]=1;
     slot_preset_mask[i]=set->look[i].tune_mask;
     copy(slot_preset[i],set->look[i].tune_preset,8);
+    /* 同步校正历史 R5TUNE.BIN 条目的初始基准，清除旧版本残留的非 ST 原厂外观基准，
+     * 保留用户已存的相对偏移 saved/work，确保 UI 显示与 CP 下发 100% 锚定于滤镜自身参数。 */
+    if(LOAD(&catalog[at].seeded)){
+     for(unsigned p=0;p<8;p++){
+      int base=(slot_preset_mask[i]&(1u<<p))?slot_preset[i][p]:st_neutral[p];
+      catalog[at].initial[p]=(int8_t)(valid(p,base)?base:st_neutral[p]);
+     }
+    }
    }
   }
  }
@@ -181,8 +199,9 @@ int r5_tune_seed(unsigned n,const int32_t values[8]){
  struct entry *r=lookup(n);if(!r || !values)return -1;if(LOAD(&r->seeded))return 0;
  for(unsigned i=0;i<8;i++)if(!valid(i,values[i]))return -1;
  for(unsigned i=0;i<8;i++){
-  int base=(slot_preset_mask[n-1]&(1u<<i))?slot_preset[n-1][i]:values[i];
-  r->initial[i]=(int8_t)(valid(i,base)?base:values[i]);
+  /* 自定义滤镜未指定 v6 预设时统一锚定 ST 中性基准，不继承进入前的原厂外观微调值。 */
+  int base=(slot_preset_mask[n-1]&(1u<<i))?slot_preset[n-1][i]:st_neutral[i];
+  r->initial[i]=(int8_t)(valid(i,base)?base:st_neutral[i]);
  }
  zero(r->saved,8);zero(r->work,8);STORE(&r->revision,2);STORE(&r->seeded,1);return 0;
 }
@@ -331,22 +350,35 @@ unsigned r5_tune_observe425(const uint8_t *packet,size_t n,unsigned *generation)
  }
  *generation=sequence;return mask;
 }
+/* 自定义滤镜生效期间，将所有非 ST 原厂创意外观底座（含 12 种内置外观与 6 个原厂自定义外观拆出的底座）
+ * 统一强制锚定为 ST(0)，消除一切原厂底座底色与曲线差异；仅保留 0(ST) 与 0xff(关闭/图片配置文件) 不动，
+ * 退出自定义滤镜时由 !enabled 分支 100% 原样放行。 */
+static void normalize_custom_base_look(uint8_t *p){
+ if(p[0]==5 && !p[1] && ((unsigned)p[2]|(unsigned)p[3]<<8)==0x402fu){
+  if(p[8]!=0u && p[8]!=0xffu)p[8]=0u;
+ }
+}
 int r5_tune_overlay(uint8_t *packet,size_t n){
  int8_t values[8],native[8],actual[8],preset[8];unsigned enabled=0,good=0,sequence=LOAD(&wire_seq),pmask=0;
  good=shared_snapshot(&wire_seq,&wire_enabled,wire_key,wire_values,&enabled,0,values);
  pmask=LOAD(&wire_preset_mask);
  for(unsigned i=0;i<8;i++)preset[i]=LOAD(&wire_preset[i]);
  if(!good || sequence!=LOAD(&wire_seq)){r5_tune_sent425(sequence,0,-1);return -1;}if(!enabled)return 0;
+ if(packet && n==12 && packet[0]==5 && !packet[1] && ((unsigned)packet[2]|(unsigned)packet[3]<<8)==0x402fu){
+  normalize_custom_base_look(packet);return 0;
+ }
  unsigned mask=packet_mask(packet,n);if(!mask)goto bad;
  for(unsigned i=0;i<8;i++)if(mask&(1u<<i)){
   unsigned at=n==12?8:wire_offsets[i]+8;int src=(int8_t)packet[at];
   if(!valid(i,src))goto bad;
-  int base=(pmask&(1u<<i))?preset[i]:src;
+  /* 未指定 v6 预设项时统一以 ST 中性值为基准，不随切入前的原厂创意外观参数漂移。 */
+  int base=(pmask&(1u<<i))?preset[i]:st_neutral[i];
   if(!valid(i,base))goto bad;
   native[i]=(int8_t)base;
   actual[i]=(int8_t)effective(i,base,values[i]);
  }
  if(sequence!=LOAD(&wire_seq))goto bad;
+ if(n==0x960)normalize_custom_base_look(packet+0x1c0u);
  for(unsigned i=0;i<8;i++)if(mask&(1u<<i)){
   unsigned at=n==12?8:wire_offsets[i]+8;
   STORE(&wire_native[i],native[i]);STORE(&wire_actual[i],actual[i]);packet[at]=(uint8_t)actual[i];

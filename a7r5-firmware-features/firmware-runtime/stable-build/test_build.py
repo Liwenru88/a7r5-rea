@@ -105,6 +105,16 @@ class StableBuildTests(unittest.TestCase):
             self.assertIn('def patch_cp_auto(', af_overlay)
             self.assertIn('def patch_ap_auto(', af_overlay)
 
+            hdr_patch = (tree / 'a7r5-firmware-features/firmware-runtime/hdr/patch.py').read_text(encoding='utf-8')
+            self.assertIn('AP_RX = 0x08f40000', hdr_patch)
+            self.assertIn('hdr_record_still_hook', hdr_patch)
+            self.assertIn('hdr_key_event_hook', hdr_patch)
+            self.assertIn('hdr_ui_frame_hook', hdr_patch)
+
+            hdr_ap_c = (tree / 'a7r5-firmware-features/firmware-runtime/hdr/ap/r5_hdr_ap.c').read_text(encoding='utf-8')
+            self.assertIn('自动HDR合成', hdr_ap_c)
+            self.assertIn('hdr_ui_move_to_background', hdr_ap_c)
+
     def test_default_24_slot_filter_bundle_matches_container_package(self):
         packager = _load(HERE / 'container_package.py', 'test_stable_container_package')
         payload = packager.compile_default_filters()
